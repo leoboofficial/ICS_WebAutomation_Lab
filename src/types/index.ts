@@ -169,6 +169,7 @@ export interface Exercise {
   privateInput: string;
   privateOutput: string;
   starterCode?: string;
+  hints?: string;
   maxScore?: number;
 }
 

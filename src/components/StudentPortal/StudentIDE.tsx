@@ -37,6 +37,10 @@ import {
   Cloud,
   CloudOff,
   RefreshCw,
+  Lightbulb,
+  Calendar,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { JavaRunnerService } from '../../services/javaRunner';
 import { SheetService } from '../../services/sheetService';
@@ -70,6 +74,16 @@ const DEFAULT_STARTER_CODE = `import java.util.Scanner;\n\npublic class Main {\n
 
 const getStarterCode = (ex?: Exercise): string =>
   ex?.starterCode && ex.starterCode.trim().length > 0 ? ex.starterCode : DEFAULT_STARTER_CODE;
+
+const formatScheduleDateTime = (raw?: string): string => {
+  if (!raw || !raw.trim()) return 'Not set';
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return raw;
+  return `${parsed.toLocaleDateString()} ${parsed.toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  })}`;
+};
 
 export const StudentIDE: React.FC<StudentIDEProps> = ({
   currentUser,
@@ -353,6 +367,7 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
   const [localViolations, setLocalViolations] = useState<Violation[]>([]);
   const [recentViolationWarning, setRecentViolationWarning] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showHints, setShowHints] = useState(true);
 
   const latestCodeRef = useRef(code);
   latestCodeRef.current = code;
@@ -1284,6 +1299,33 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
               <div className="text-xs text-slate-700 leading-relaxed whitespace-pre-line bg-slate-50 p-3.5 rounded-xl border border-slate-200">
                 {selectedEx.description}
               </div>
+
+              {/* Per-Exercise Hints & Step-by-Step Guide */}
+              {selectedEx.hints && selectedEx.hints.trim().length > 0 && (
+                <div className="bg-amber-50/80 border border-amber-200 rounded-xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowHints((prev) => !prev)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-bold text-amber-900 hover:bg-amber-100/60 transition"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Lightbulb className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>Hints &amp; What To Do</span>
+                    </span>
+                    {showHints ? (
+                      <ChevronUp className="w-4 h-4 text-amber-700" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-amber-700" />
+                    )}
+                  </button>
+                  {showHints && (
+                    <div className="px-3.5 pb-3 pt-1 text-xs text-amber-950 leading-relaxed whitespace-pre-line border-t border-amber-200/70">
+                      {selectedEx.hints}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Sample Public Test Case */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold text-slate-700">
@@ -1302,13 +1344,23 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
                   </div>
                 </div>
               </div>
-              <div className="text-[11px] text-slate-500 flex items-center justify-between pt-2 border-t border-slate-200">
-                <span className="flex items-center gap-1">
-                  <Clock className="w-3 h-3 text-slate-400" /> Closes:
-                </span>
-                <span className="font-mono text-slate-700">
-                  {new Date(selectedEx.closeTime).toLocaleDateString()} {new Date(selectedEx.closeTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </span>
+              <div className="text-[11px] text-slate-500 space-y-1.5 pt-2.5 border-t border-slate-200">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <Calendar className="w-3 h-3 text-indigo-500 shrink-0" /> Opens:
+                  </span>
+                  <span className="font-mono text-slate-700">
+                    {formatScheduleDateTime(selectedEx.openTime)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <Clock className="w-3 h-3 text-rose-500 shrink-0" /> Closes:
+                  </span>
+                  <span className="font-mono text-slate-700">
+                    {formatScheduleDateTime(selectedEx.closeTime)}
+                  </span>
+                </div>
               </div>
             </div>
           )}

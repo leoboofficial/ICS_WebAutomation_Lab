@@ -19,10 +19,10 @@ export const PART1_EXERCISES: Exercise[] = [
     title: 'Exp 1: Industry Naming Conventions & Refactoring (The Account Class)',
     description:
       'Objective:\n' +
-      'Refactor the non-compliant Account class and test driver to strictly follow Google Java Style naming conventions:\n' +
-      '• Replace non-compliant fields/variables (acc_id, bal_amt, ann_rate, w_amt, d_amt) with exact lowerCamelCase names (id, balance, annualInterestRate, withdrawAmount, depositAmount).\n' +
-      '• Rename methods (Get_Monthly_Rate, Get_Monthly_Int, Withdraw_Amt, Deposit_Amt) to lowerCamelCase (getMonthlyInterestRate, getMonthlyInterest, withdraw, deposit).\n' +
-      '• Convert hardcoded values into private static final UPPER_SNAKE_CASE constants.\n\n' +
+      'Implement the Account class and test driver from the minimal skeleton while strictly following Google Java Style naming conventions:\n' +
+      '• Declare private fields using exact lowerCamelCase names (`id`, `balance`, `annualInterestRate`).\n' +
+      '• Implement standard lowerCamelCase constructors, getters/setters, and methods (`getMonthlyInterestRate`, `getMonthlyInterest`, `withdraw`, `deposit`).\n' +
+      '• Replace hardcoded values (`100.0f`, `100.0f`, `12.0f`) with `private static final UPPER_SNAKE_CASE` constants.\n\n' +
       ACCOUNT_SPEC_BRIEF +
       '\n\nInput Format:\nid (int), balance (float), annualInterestRate (float), withdrawAmount (float), depositAmount (float)\n' +
       'Output Format:\nAccount ID: <id>\nBalance: <2_decimals>\nMonthly Interest Rate: <5_decimals>\nMonthly Interest: <2_decimals>',
@@ -35,64 +35,67 @@ export const PART1_EXERCISES: Exercise[] = [
     publicOutput: 'Account ID: 1122\nBalance: 20500.00\nMonthly Interest Rate: 0.00375\nMonthly Interest: 76.88',
     privateInput: '1001 10000 6.0 1500 500',
     privateOutput: 'Account ID: 1001\nBalance: 9000.00\nMonthly Interest Rate: 0.00500\nMonthly Interest: 45.00',
+    hints:
+      '1. Declare `private static final float DEFAULT_BALANCE = 100.0f;`, `PERCENT_DIVISOR = 100.0f;`, and `MONTHS_IN_YEAR = 12.0f;` inside `Account`.\n' +
+      '2. Declare `private int id = 0;`, `private float balance = DEFAULT_BALANCE;`, and `private float annualInterestRate = 0.0f;`.\n' +
+      '3. Implement both constructors `Account()` and `Account(int id, float balance, float annualInterestRate)` plus standard lowerCamelCase getters & setters (`getId`, `setId`, `getBalance`, `setBalance`, `getAnnualInterestRate`, `setAnnualInterestRate`).\n' +
+      '4. Implement `getMonthlyInterestRate()` returning `(annualInterestRate / PERCENT_DIVISOR) / MONTHS_IN_YEAR`, `getMonthlyInterest()` returning `balance * getMonthlyInterestRate()`, `withdraw(float amount)`, and `deposit(float amount)`.\n' +
+      '5. In `Main.main`, create `Account account = new Account(accountId, initialBalance, annualRate);`, call `withdraw(withdrawAmount)` and `deposit(depositAmount)`, and print the 4 lines (`%.2f` for Balance and Monthly Interest, `%.5f` for Monthly Interest Rate).',
     starterCode: `import java.util.Scanner;
 
 class Account {
-    static final float def_bal = 100.0f;
-    private int acc_id = 0;
-    private float bal_amt = def_bal;
-    private float ann_rate = 0.0f;
+    // TODO: Declare private static final UPPER_SNAKE_CASE constants
+    // (DEFAULT_BALANCE = 100.0f, PERCENT_DIVISOR = 100.0f, MONTHS_IN_YEAR = 12.0f)
+
+    // TODO: Declare private lowerCamelCase fields: id (int), balance (float), annualInterestRate (float)
 
     public Account() {
+        // TODO: Initialize default Account values
     }
 
-    public Account(int acc_id, float bal_amt, float ann_rate) {
-        this.acc_id = acc_id;
-        this.bal_amt = bal_amt;
-        this.ann_rate = ann_rate;
+    public Account(int id, float balance, float annualInterestRate) {
+        // TODO: Initialize fields from constructor parameters
     }
 
-    public int get_id() { return acc_id; }
-    public void set_id(int acc_id) { this.acc_id = acc_id; }
-    public float get_bal() { return bal_amt; }
-    public void set_bal(float bal_amt) { this.bal_amt = bal_amt; }
-    public float get_rate() { return ann_rate; }
-    public void set_rate(float ann_rate) { this.ann_rate = ann_rate; }
+    // TODO: Add lowerCamelCase getters & setters:
+    // getId(), setId(int id), getBalance(), setBalance(float balance),
+    // getAnnualInterestRate(), setAnnualInterestRate(float annualInterestRate)
 
-    public float Get_Monthly_Rate() {
-        return (ann_rate / 100.0f) / 12.0f;
+    public float getMonthlyInterestRate() {
+        // TODO: Return (annualInterestRate / PERCENT_DIVISOR) / MONTHS_IN_YEAR
+        return 0.0f;
     }
 
-    public float Get_Monthly_Int() {
-        return bal_amt * Get_Monthly_Rate();
+    public float getMonthlyInterest() {
+        // TODO: Return balance * getMonthlyInterestRate()
+        return 0.0f;
     }
 
-    public void Withdraw_Amt(float a) {
-        if (a > 0 && a <= bal_amt) bal_amt -= a;
+    public void withdraw(float amount) {
+        // TODO: Subtract amount when amount > 0 && amount <= balance
     }
 
-    public void Deposit_Amt(float d) {
-        if (d > 0) bal_amt += d;
+    public void deposit(float amount) {
+        // TODO: Add amount when amount > 0
     }
 }
 
 public class Main {
     public static void main(String[] args) {
-        Scanner s = new Scanner(System.in);
-        int i = s.nextInt();
-        float b = s.nextFloat();
-        float r = s.nextFloat();
-        float w_amt = s.nextFloat();
-        float d_amt = s.nextFloat();
+        Scanner scanner = new Scanner(System.in);
+        int accountId = scanner.nextInt();
+        float initialBalance = scanner.nextFloat();
+        float annualRate = scanner.nextFloat();
+        float withdrawAmount = scanner.nextFloat();
+        float depositAmount = scanner.nextFloat();
 
-        Account acc_obj = new Account(i, b, r);
-        acc_obj.Withdraw_Amt(w_amt);
-        acc_obj.Deposit_Amt(d_amt);
+        // TODO: Create Account object, perform withdraw & deposit, and print:
+        // Account ID: <id>
+        // Balance: <2 decimals>
+        // Monthly Interest Rate: <5 decimals>
+        // Monthly Interest: <2 decimals>
 
-        System.out.println("Account ID: " + acc_obj.get_id());
-        System.out.printf("Balance: %.2f%n", acc_obj.get_bal());
-        System.out.printf("Monthly Interest Rate: %.5f%n", acc_obj.Get_Monthly_Rate());
-        System.out.printf("Monthly Interest: %.2f%n", acc_obj.Get_Monthly_Int());
+        scanner.close();
     }
 }`,
   },
@@ -116,6 +119,11 @@ public class Main {
     publicOutput: 'Account ID: 1122\nBalance: 20500.00\nMonthly Interest Rate: 0.00375\nMonthly Interest: 76.88',
     privateInput: '1001 10000 6.0 1500 500',
     privateOutput: 'Account ID: 1001\nBalance: 9000.00\nMonthly Interest Rate: 0.00500\nMonthly Interest: 45.00',
+    hints:
+      '1. Use 4 spaces instead of tabs and move `{` onto the same line as each class/method/if header (K&R brace style).\n' +
+      '2. Put each statement on its own line and add spaces around operators (`=`, `/`, `*`, `+`, `&&`, `<=`).\n' +
+      '3. Replace magic literals `100.0f` (default balance), `100.0f` (percent), and `12.0f` (months) with `private static final UPPER_SNAKE_CASE` constants (`DEFAULT_BALANCE`, `PERCENT_DIVISOR`, `MONTHS_IN_YEAR`).\n' +
+      '4. Close `sc.close();` at the end of `main()` and verify Quality Score >= 90/100 in the "Lint & Static Analysis" tab before clicking Submit Code.',
     starterCode: `import java.util.Scanner;
 class Account
 {
@@ -170,6 +178,11 @@ public class Main
     publicOutput: 'Account ID: 1122\nBalance: 20500.00\nMonthly Interest Rate: 0.00375\nMonthly Interest: 76.88',
     privateInput: '1001 10000 6.0 1500 500',
     privateOutput: 'Account ID: 1001\nBalance: 9000.00\nMonthly Interest Rate: 0.00500\nMonthly Interest: 45.00',
+    hints:
+      '1. Add `/** ... */` class-level Javadoc immediately above both `class Account` and `public class Main`.\n' +
+      '2. Add `/** ... */` method-level Javadoc for each constructor, getter/setter, `getMonthlyInterestRate()`, `getMonthlyInterest()`, `withdraw()`, and `deposit()` with `@param` and `@return` tags.\n' +
+      '3. Delete all commented-out legacy lines (`// private float legacyFee...`, `// double oldRate...`, `// System.out.println(...)`).\n' +
+      '4. Extract `DEFAULT_BALANCE = 100.0f` as a constant and verify Javadoc & Commenting reaches full marks in the "Lint & Static Analysis" tab.',
     starterCode: `import java.util.Scanner;
 
 class Account {
@@ -264,7 +277,7 @@ public class Main {
     description:
       'Objective:\n' +
       'Run Static Code Analysis on the Account implementation, fix every detected HIGH/MEDIUM defect, and prepare a formal Code-Quality Report:\n' +
-      '• Fix unused variables (`tempFee`, `auditStatus`), `String ==` defect (`accountMode == "STANDARD"`), unclosed `Scanner`, magic numbers (`100.0f`, `12.0f`), and deep conditional nesting in `withdraw()`.\n' +
+      '• Fix unused variables (`tempFee`, `auditFlag`), `String ==` defect (`accountMode == "ACTIVE"`), unclosed `Scanner`, magic numbers (`100.0f`, `12.0f`), and deep conditional nesting in `withdraw()`.\n' +
       '• Open "Lint & Static Analysis" -> click "Import Detected Issues" and record each issue and fix applied.\n\n' +
       ACCOUNT_SPEC_BRIEF +
       '\n\nInput Format:\nid (int), balance (float), annualInterestRate (float), withdrawAmount (float), depositAmount (float)\n' +
@@ -278,6 +291,11 @@ public class Main {
     publicOutput: 'Account ID: 1122\nBalance: 20500.00\nMonthly Interest Rate: 0.00375\nMonthly Interest: 76.88',
     privateInput: '1001 10000 6.0 1500 500',
     privateOutput: 'Account ID: 1001\nBalance: 9000.00\nMonthly Interest Rate: 0.00500\nMonthly Interest: 45.00',
+    hints:
+      '1. Before editing, open the "Lint & Static Analysis" tab and click "Import into Quality Report" to log the initial defects.\n' +
+      '2. Fix `accountMode == "ACTIVE"` (use `"ACTIVE".equals(accountMode)`) and flatten the 4 nested `if` blocks in `withdraw()` into a single guard (`if (amount > 0 && amount <= balance)`).\n' +
+      '3. Remove unused local variables `tempFee` and `auditFlag`, extract `DEFAULT_BALANCE`, `PERCENT_DIVISOR`, `MONTHS_IN_YEAR` constants, and add `scanner.close();`.\n' +
+      '4. Fill in the "Fix applied & verification" column for each row in your Quality Report, run Public Tests, and click Submit Code.',
     starterCode: `import java.util.Scanner;
 
 class Account {
@@ -372,6 +390,11 @@ public class Main {
     publicOutput: 'Account ID: 1122\nBalance: 20500.00\nMonthly Interest Rate: 0.00375\nMonthly Interest: 76.88',
     privateInput: '1001 10000 6.0 1500 500',
     privateOutput: 'Account ID: 1001\nBalance: 9000.00\nMonthly Interest Rate: 0.00500\nMonthly Interest: 45.00',
+    hints:
+      '1. Rename legacy fields & variables (`acc_id` -> `id`, `bal` -> `balance`, `ann_rate` -> `annualInterestRate`, `w_amt` -> `withdrawAmount`, `d_amt` -> `depositAmount`, `a` -> `amount`, `d` -> `amount`).\n' +
+      '2. Fix formatting (tabs -> 4 spaces, K&R braces, spacing), remove `unused_check` & commented-out dead code, replace `tier == "ACTIVE"` with `"ACTIVE".equals(tier)`, extract `static final` constants, add Javadoc, and close `scanner`.\n' +
+      '3. Open the "Peer Review Checklist" tab, enter Reviewer Name & Reg No, set checklist statuses (`PASS` / `NEEDS_FIX`) with comments & resolutions, and select verdict `APPROVED`.\n' +
+      '4. Confirm Quality Score >= 90/100, run Public Tests, and click Submit Code.',
     starterCode: `import java.util.Scanner;
 class Account
 {
@@ -415,3 +438,4 @@ public class Main
 }`,
   },
 ];
+

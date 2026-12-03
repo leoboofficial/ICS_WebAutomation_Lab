@@ -42,10 +42,12 @@ interface FacultyDashboardProps {
   onSaveExamConfig: (config: ExamModeConfig) => Promise<void> | void;
   onSaveRubricConfig: (config: DynamicRubricConfig) => Promise<void> | void;
   onSaveExercise: (exercise: Exercise) => void;
+  onSaveExercisesBatch?: (exercises: Exercise[]) => Promise<void> | void;
+  googleSheetsUrl?: string;
   onAddStudent: (student: StudentRecord) => void;
   onSaveEvaluation: (evaluation: StudentLabRecordSubmission) => void;
   onAutoEvaluateAll: (assessmentType: AssessmentType) => void;
-  onRefreshExercises?: () => void;
+  onRefreshExercises?: () => Promise<void> | void;
 }
 
 export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
@@ -61,6 +63,8 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
   onSaveExamConfig,
   onSaveRubricConfig,
   onSaveExercise,
+  onSaveExercisesBatch,
+  googleSheetsUrl,
   onAddStudent,
   onSaveEvaluation,
   onAutoEvaluateAll,
@@ -408,7 +412,13 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
           />
         )}
         {activeSubTab === 'exercises' && (
-          <ExerciseManager exercises={exercises} onSaveExercise={onSaveExercise} />
+          <ExerciseManager
+            exercises={exercises}
+            googleSheetsUrl={googleSheetsUrl}
+            onSaveExercise={onSaveExercise}
+            onSaveExercisesBatch={onSaveExercisesBatch}
+            onRefreshFromSheet={onRefreshExercises}
+          />
         )}
         {activeSubTab === 'submissions' && (
           <SubmissionsHub

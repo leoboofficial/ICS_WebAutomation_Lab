@@ -45,6 +45,7 @@ export class SheetService {
         privateInput: item.privateInput !== undefined ? String(item.privateInput) : '',
         privateOutput: item.privateOutput !== undefined ? String(item.privateOutput) : '',
         starterCode: item.starterCode || item.starter_code || item.starter || '',
+        hints: item.hints !== undefined && item.hints !== null ? String(item.hints) : '',
         assessmentType: (String(item.assessmentType || 'LAB').trim().toUpperCase() === 'ESE'
           ? 'ESE'
           : 'LAB') as AssessmentType,
@@ -220,6 +221,7 @@ export class SheetService {
       privateInput: exercise.privateInput !== undefined ? String(exercise.privateInput) : '',
       privateOutput: exercise.privateOutput !== undefined ? String(exercise.privateOutput) : '',
       starterCode: exercise.starterCode || '',
+      hints: exercise.hints || '',
       assessmentType: exercise.assessmentType || 'LAB',
     };
 

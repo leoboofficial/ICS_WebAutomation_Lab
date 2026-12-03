@@ -256,6 +256,49 @@ export default function App() {
     }
   };
 
+  // Faculty: Batch save/sync multiple exercises (e.g. Part 1 Exp 1-5) with single Sheet refresh
+  const handleSaveExercisesBatch = async (batch: Exercise[]) => {
+    if (batch.length === 0) return;
+
+    setExercises((prev) => {
+      const updated = [...prev];
+      batch.forEach((item) => {
+        const idx = updated.findIndex((e) => e.id === item.id);
+        if (idx !== -1) {
+          updated[idx] = item;
+        } else {
+          updated.push(item);
+        }
+      });
+      return updated;
+    });
+
+    if (settings.googleSheetsUrl) {
+      showToast(`Syncing ${batch.length} exercises to Google Sheet...`);
+      let successCount = 0;
+      for (const item of batch) {
+        const res = await SheetService.saveExercise(settings.googleSheetsUrl, item);
+        if (res.success) successCount++;
+      }
+      const freshRes = await SheetService.fetchActiveExercisesDetailed(settings.googleSheetsUrl);
+      if (freshRes.ok) {
+        setExercises(freshRes.exercises);
+      }
+      if (successCount === batch.length) {
+        showToast(
+          `Synced ${successCount} experiments (Exp 1 skeleton, Exp 2-5 legacy code, Hints) to Google Sheet!`
+        );
+      } else {
+        showToast(
+          `Synced ${successCount}/${batch.length} experiments to Sheet. Check Apps Script deployment if incomplete.`,
+          'warn'
+        );
+      }
+    } else {
+      showToast(`Updated ${batch.length} exercises locally (Google Sheet URL not configured).`, 'warn');
+    }
+  };
+
   // Faculty: Add student to roster & Google Sheet
   const handleAddStudent = async (newStu: StudentRecord) => {
     setStudents((prev) => [newStu, ...prev]);
@@ -864,6 +907,8 @@ export default function App() {
                 onSaveExamConfig={handleSaveExamConfig}
                 onSaveRubricConfig={handleSaveRubricConfig}
                 onSaveExercise={handleSaveExercise}
+                onSaveExercisesBatch={handleSaveExercisesBatch}
+                googleSheetsUrl={settings.googleSheetsUrl}
                 onAddStudent={handleAddStudent}
                 onSaveEvaluation={handleSaveEvaluation}
                 onAutoEvaluateAll={handleAutoEvaluateAll}
