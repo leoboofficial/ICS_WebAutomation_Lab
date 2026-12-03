@@ -7,6 +7,7 @@ import {
   FacultyRecord,
   RubricAutoRule,
   RubricCriterion,
+  StudentDraftRecord,
   StudentRecord,
   Submission,
   User,
@@ -796,5 +797,151 @@ export class SheetService {
     config: DynamicRubricConfig
   ): Promise<{ success: boolean; message?: string; error?: string }> {
     return SheetService.callAppsScriptAction(sheetUrl, 'saveRubricTemplates', config);
+  }
+
+  /**
+   * Student: Fetch all cloud-saved code drafts from StudentDrafts tab for cross-device sync
+   */
+  static async fetchStudentDrafts(
+    sheetUrl: string,
+    regNo?: string,
+    email?: string
+  ): Promise<{ success: boolean; drafts: StudentDraftRecord[]; unsupported?: boolean; error?: string }> {
+    if (!sheetUrl || !sheetUrl.startsWith('http')) {
+      return { success: false, drafts: [], error: 'Google Sheet URL not configured.' };
+    }
+    const cleanReg = (regNo || '').trim().toUpperCase();
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanReg && !cleanEmail) {
+      return { success: true, drafts: [] };
+    }
+
+    try {
+      const params = new URLSearchParams({
+        action: 'getStudentDrafts',
+        regNo: cleanReg,
+        email: cleanEmail,
+      });
+      const url = `${sheetUrl}${sheetUrl.includes('?') ? '&' : '?'}${params.toString()}&t=${Date.now()}`;
+      const response = await fetch(url);
+      if (response.ok) {
+        const text = await response.text();
+        let data: any = null;
+        try {
+          data = JSON.parse(text);
+        } catch {
+          return { success: false, drafts: [], error: 'Apps Script returned invalid JSON.' };
+        }
+        if (data && typeof data.error === 'string' && data.error.toLowerCase().includes('unknown action')) {
+          return { success: false, drafts: [], unsupported: true, error: data.error };
+        }
+        const rawDrafts = Array.isArray(data) ? data : Array.isArray(data?.drafts) ? data.drafts : null;
+        if (rawDrafts) {
+          const drafts: StudentDraftRecord[] = rawDrafts
+            .filter((d: any) => d && d.exerciseId)
+            .map((d: any) => ({
+              exerciseId: String(d.exerciseId).trim(),
+              regNo: String(d.regNo || cleanReg).trim().toUpperCase(),
+              studentEmail: String(d.studentEmail || cleanEmail).trim().toLowerCase(),
+              studentName: d.studentName ? String(d.studentName) : '',
+              code: d.code !== undefined && d.code !== null ? String(d.code) : '',
+              updatedAt: String(d.updatedAt || ''),
+              qualityState: d.qualityState && typeof d.qualityState === 'object' ? d.qualityState : undefined,
+            }));
+          return { success: true, drafts };
+        }
+      }
+    } catch (err: any) {
+      console.warn('Failed to fetch student drafts from Google Sheets:', err);
+      return { success: false, drafts: [], error: err?.message || 'Network error' };
+    }
+    return { success: false, drafts: [], error: 'Unable to fetch drafts from Google Sheet.' };
+  }
+
+  /**
+   * Student: Save/upsert current exercise code & quality notes to StudentDrafts tab in Google Sheet
+   */
+  static async saveDraft(
+    sheetUrl: string,
+    draft: StudentDraftRecord,
+    options?: { keepalive?: boolean }
+  ): Promise<{ success: boolean; updatedAt?: string; unsupported?: boolean; error?: string }> {
+    if (!sheetUrl || !sheetUrl.startsWith('http')) {
+      return { success: false, error: 'Google Sheet URL not configured.' };
+    }
+    const payload = {
+      exerciseId: draft.exerciseId,
+      regNo: (draft.regNo || '').trim().toUpperCase(),
+      studentEmail: (draft.studentEmail || '').trim().toLowerCase(),
+      studentName: draft.studentName || '',
+      code: draft.code,
+      qualityState: draft.qualityState || null,
+    };
+
+    try {
+      const response = await fetch(sheetUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'saveDraft', payload }),
+        keepalive: Boolean(options?.keepalive),
+      });
+      if (response.ok) {
+        const text = await response.text();
+        let data: any = null;
+        try {
+          data = JSON.parse(text);
+        } catch {
+          return { success: false, error: 'Apps Script returned HTML instead of JSON.' };
+        }
+        if (data?.error && String(data.error).toLowerCase().includes('unknown action')) {
+          return { success: false, unsupported: true, error: data.error };
+        }
+        if (data?.success) {
+          return { success: true, updatedAt: data.updatedAt || new Date().toISOString() };
+        }
+        return { success: false, error: data?.error || 'Failed to save draft to Google Sheet.' };
+      }
+    } catch (err) {
+      console.warn('POST saveDraft failed, trying GET fallback if payload fits URL limit:', err);
+    }
+
+    try {
+      const encoded = encodeURIComponent(JSON.stringify(payload));
+      const getUrl = `${sheetUrl}${sheetUrl.includes('?') ? '&' : '?'}action=saveDraft&payload=${encoded}&t=${Date.now()}`;
+      if (getUrl.length < 7000) {
+        const response = await fetch(getUrl);
+        if (response.ok) {
+          const data = await response.json().catch(() => null);
+          if (data?.error && String(data.error).toLowerCase().includes('unknown action')) {
+            return { success: false, unsupported: true, error: data.error };
+          }
+          if (data?.success) {
+            return { success: true, updatedAt: data.updatedAt || new Date().toISOString() };
+          }
+        }
+      }
+    } catch (fallbackErr: any) {
+      return { success: false, error: fallbackErr?.message || 'Network error saving draft.' };
+    }
+
+    return { success: false, error: 'Could not sync draft to Google Sheet.' };
+  }
+
+  /**
+   * Student: Delete a cloud-saved draft when boilerplate is explicitly reset
+   */
+  static async deleteDraft(
+    sheetUrl: string,
+    exerciseId: string,
+    regNo?: string,
+    studentEmail?: string
+  ): Promise<{ success: boolean }> {
+    if (!sheetUrl || !sheetUrl.startsWith('http')) return { success: false };
+    const res = await SheetService.callAppsScriptAction(sheetUrl, 'deleteDraft', {
+      exerciseId,
+      regNo: (regNo || '').trim().toUpperCase(),
+      studentEmail: (studentEmail || '').trim().toLowerCase(),
+    });
+    return { success: Boolean(res?.success) };
   }
 }

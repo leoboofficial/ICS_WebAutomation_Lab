@@ -34,8 +34,12 @@ import {
   Plus,
   Trash2,
   FileWarning,
+  Cloud,
+  CloudOff,
+  RefreshCw,
 } from 'lucide-react';
 import { JavaRunnerService } from '../../services/javaRunner';
+import { SheetService } from '../../services/sheetService';
 import { getOrCreateDeviceId, getSavedPersonalEmail } from '../../utils/deviceAudit';
 import {
   analyzeJavaCodeQuality,
@@ -86,7 +90,9 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
 
   const getDraftStorageKey = (exId: string) => `javalab_draft_${studentDraftPrefix}_${exId}`;
 
-  const readStoredDraft = (exId: string): { code: string; savedAt: string } | null => {
+  const readStoredDraft = (
+    exId: string
+  ): { code: string; savedAt: string; updatedAtMs?: number } | null => {
     const key = getDraftStorageKey(exId);
     for (const store of [localStorage, sessionStorage]) {
       try {
@@ -94,7 +100,11 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
         if (!raw) continue;
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed.code === 'string') {
-          return { code: parsed.code, savedAt: parsed.savedAt || '' };
+          return {
+            code: parsed.code,
+            savedAt: parsed.savedAt || '',
+            updatedAtMs: typeof parsed.updatedAtMs === 'number' ? parsed.updatedAtMs : undefined,
+          };
         }
       } catch {
         // Ignore storage read errors
@@ -103,17 +113,31 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
     return null;
   };
 
-  const writeStoredDraft = (
-    exId: string,
-    draftCode: string
-  ): { savedAt: string; persisted: boolean } => {
-    const savedAt = new Date().toLocaleTimeString([], {
+  const formatSavedClock = (isoOrDate?: string | number | Date): string => {
+    const d = isoOrDate ? new Date(isoOrDate) : new Date();
+    if (Number.isNaN(d.getTime())) {
+      return new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+    }
+    return d.toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
     });
+  };
+
+  const writeStoredDraft = (
+    exId: string,
+    draftCode: string,
+    opts?: { savedAt?: string; updatedAtMs?: number }
+  ): { savedAt: string; updatedAtMs: number; persisted: boolean } => {
+    const updatedAtMs = opts?.updatedAtMs ?? Date.now();
+    const savedAt = opts?.savedAt || formatSavedClock(updatedAtMs);
     const key = getDraftStorageKey(exId);
-    const payload = JSON.stringify({ code: draftCode, savedAt });
+    const payload = JSON.stringify({ code: draftCode, savedAt, updatedAtMs });
 
     const tryWrite = (store: Storage): boolean => {
       try {
@@ -125,7 +149,7 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
     };
 
     if (tryWrite(localStorage)) {
-      return { savedAt, persisted: true };
+      return { savedAt, updatedAtMs, persisted: true };
     }
 
     // Reclaim space from large non-draft caches if localStorage hit quota
@@ -140,10 +164,10 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
     }
 
     if (tryWrite(localStorage) || tryWrite(sessionStorage)) {
-      return { savedAt, persisted: true };
+      return { savedAt, updatedAtMs, persisted: true };
     }
 
-    return { savedAt: '', persisted: false };
+    return { savedAt: '', updatedAtMs: 0, persisted: false };
   };
 
   const removeStoredDraft = (exId: string) => {
@@ -311,8 +335,14 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
   const [customOutputText, setCustomOutputText] = useState('');
   const [consoleIsError, setConsoleIsError] = useState(false);
 
-  const [justSaved, setJustSaved] = useState(false);
+  const [justSaved, setJustSaved] = useState<'none' | 'cloud' | 'local'>('none');
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [draftSaveError, setDraftSaveError] = useState<string | null>(null);
+  const [cloudSavedTimeByEx, setCloudSavedTimeByEx] = useState<Record<string, string>>({});
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<
+    'idle' | 'loading' | 'saving' | 'synced' | 'offline' | 'needs_deploy'
+  >('idle');
+  const [cloudSyncNotice, setCloudSyncNotice] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const justSavedTimerRef = useRef<number | null>(null);
 
@@ -326,6 +356,207 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
   selectedExRef.current = selectedEx;
   const savedTimeRef = useRef(savedTimeByEx);
   savedTimeRef.current = savedTimeByEx;
+  const draftsByExRef = useRef(draftsByEx);
+  draftsByExRef.current = draftsByEx;
+  const reportEntriesByExRef = useRef(reportEntriesByEx);
+  reportEntriesByExRef.current = reportEntriesByEx;
+  const peerReviewByExRef = useRef(peerReviewByEx);
+  peerReviewByExRef.current = peerReviewByEx;
+  const cloudSavedTimeRef = useRef(cloudSavedTimeByEx);
+  cloudSavedTimeRef.current = cloudSavedTimeByEx;
+  const editedSinceMountRef = useRef<Set<string>>(new Set());
+  const cloudSyncedSignatureRef = useRef<Record<string, string>>({});
+
+  const hasCloudConfig = Boolean(
+    settings.googleSheetsUrl &&
+      settings.googleSheetsUrl.startsWith('http') &&
+      (currentUser.regNo || currentUser.email)
+  );
+
+  const buildCloudSignature = (
+    draftCode: string,
+    reportEntries?: CodeQualityReportEntry[],
+    peerReview?: PeerReviewRecord
+  ) =>
+    JSON.stringify({
+      c: draftCode,
+      r: reportEntries || [],
+      p: peerReview || null,
+    });
+
+  const saveDraftToCloud = async (
+    exId: string,
+    draftCode: string,
+    opts?: { manual?: boolean; keepalive?: boolean }
+  ): Promise<boolean> => {
+    if (!hasCloudConfig) return false;
+
+    const reportEntries = reportEntriesByExRef.current[exId] || [];
+    const peerReview = peerReviewByExRef.current[exId];
+    const sig = buildCloudSignature(draftCode, reportEntries, peerReview);
+
+    if (!opts?.manual && cloudSyncedSignatureRef.current[exId] === sig) {
+      return true;
+    }
+
+    if (opts?.manual) {
+      setCloudSyncStatus('saving');
+    }
+
+    const res = await SheetService.saveDraft(
+      settings.googleSheetsUrl,
+      {
+        exerciseId: exId,
+        regNo: currentUser.regNo || '',
+        studentEmail: currentUser.email || '',
+        studentName: currentUser.name,
+        code: draftCode,
+        updatedAt: new Date().toISOString(),
+        qualityState:
+          reportEntries.length > 0 || peerReview
+            ? { reportEntries, peerReview }
+            : undefined,
+      },
+      { keepalive: opts?.keepalive }
+    );
+
+    if (res.success) {
+      cloudSyncedSignatureRef.current[exId] = sig;
+      const updatedMs = res.updatedAt ? Date.parse(res.updatedAt) : Date.now();
+      const clock = formatSavedClock(Number.isNaN(updatedMs) ? Date.now() : updatedMs);
+      writeStoredDraft(exId, draftCode, {
+        savedAt: clock,
+        updatedAtMs: Number.isNaN(updatedMs) ? Date.now() : updatedMs,
+      });
+      setSavedTimeByEx((prev) => ({ ...prev, [exId]: clock }));
+      setCloudSavedTimeByEx((prev) => ({ ...prev, [exId]: clock }));
+      setCloudSyncStatus('synced');
+      setCloudSyncNotice(null);
+      return true;
+    }
+
+    if (res.unsupported) {
+      setCloudSyncStatus('needs_deploy');
+      setCloudSyncNotice(
+        'Apps Script needs New version deployment (Code.gs updated with StudentDrafts).'
+      );
+    } else {
+      setCloudSyncStatus('offline');
+      if (opts?.manual && res.error) {
+        setCloudSyncNotice(`Google Sheet sync failed: ${res.error}`);
+      }
+    }
+    return false;
+  };
+
+  const syncCloudDrafts = async (forceOverwrite = false) => {
+    if (!hasCloudConfig) return;
+    setCloudSyncStatus('loading');
+    const res = await SheetService.fetchStudentDrafts(
+      settings.googleSheetsUrl,
+      currentUser.regNo,
+      currentUser.email
+    );
+
+    if (res.unsupported) {
+      setCloudSyncStatus('needs_deploy');
+      setCloudSyncNotice(
+        'Deploy updated Code.gs (New version) in Apps Script to enable Google Sheet drafts.'
+      );
+      return;
+    }
+
+    if (!res.success) {
+      setCloudSyncStatus('offline');
+      if (forceOverwrite && res.error) {
+        setCloudSyncNotice(res.error);
+      }
+      return;
+    }
+
+    setCloudSyncStatus('synced');
+    setCloudSyncNotice(null);
+
+    if (res.drafts.length === 0) return;
+
+    const nextDrafts: Record<string, string> = {};
+    const nextSavedTimes: Record<string, string> = {};
+    const nextCloudTimes: Record<string, string> = {};
+    const nextReports: Record<string, CodeQualityReportEntry[]> = {};
+    const nextPeers: Record<string, PeerReviewRecord> = {};
+
+    res.drafts.forEach((d) => {
+      const cloudMs = d.updatedAt ? Date.parse(d.updatedAt) : 0;
+      const validCloudMs = Number.isNaN(cloudMs) ? 0 : cloudMs;
+      const clock = formatSavedClock(d.updatedAt || Date.now());
+      nextCloudTimes[d.exerciseId] = clock;
+
+      const sig = buildCloudSignature(
+        d.code,
+        d.qualityState?.reportEntries,
+        d.qualityState?.peerReview
+      );
+      cloudSyncedSignatureRef.current[d.exerciseId] = sig;
+
+      const localStored = readStoredDraft(d.exerciseId);
+      const isLocallyEdited = editedSinceMountRef.current.has(d.exerciseId);
+      const shouldApply =
+        forceOverwrite ||
+        (!isLocallyEdited &&
+          (!localStored ||
+            !localStored.updatedAtMs ||
+            validCloudMs >= localStored.updatedAtMs));
+
+      if (shouldApply) {
+        writeStoredDraft(d.exerciseId, d.code, {
+          savedAt: clock,
+          updatedAtMs: validCloudMs || Date.now(),
+        });
+        nextDrafts[d.exerciseId] = d.code;
+        nextSavedTimes[d.exerciseId] = clock;
+
+        if (d.qualityState) {
+          const rep = Array.isArray(d.qualityState.reportEntries)
+            ? d.qualityState.reportEntries
+            : [];
+          const peer = d.qualityState.peerReview?.checklist
+            ? d.qualityState.peerReview
+            : createDefaultPeerReview();
+          nextReports[d.exerciseId] = rep;
+          nextPeers[d.exerciseId] = peer;
+          persistQualityForEx(d.exerciseId, rep, peer);
+        }
+
+        if (selectedExRef.current?.id === d.exerciseId) {
+          setCode(d.code);
+        }
+      }
+    });
+
+    setCloudSavedTimeByEx((prev) => ({ ...prev, ...nextCloudTimes }));
+    if (Object.keys(nextDrafts).length > 0) {
+      setDraftsByEx((prev) => {
+        const merged = { ...prev, ...nextDrafts };
+        draftsByExRef.current = merged;
+        return merged;
+      });
+    }
+    if (Object.keys(nextSavedTimes).length > 0) {
+      setSavedTimeByEx((prev) => ({ ...prev, ...nextSavedTimes }));
+    }
+    if (Object.keys(nextReports).length > 0) {
+      setReportEntriesByEx((prev) => ({ ...prev, ...nextReports }));
+    }
+    if (Object.keys(nextPeers).length > 0) {
+      setPeerReviewByEx((prev) => ({ ...prev, ...nextPeers }));
+    }
+  };
+
+  // Auto-load saved drafts from Google Sheet when student logs in or Sheet URL becomes ready
+  useEffect(() => {
+    if (!hasCloudConfig) return;
+    syncCloudDrafts(false);
+  }, [settings.googleSheetsUrl, studentDraftPrefix]);
 
   // Hydrate drafts when exercises list changes and keep selectedEx valid
   useEffect(() => {
@@ -343,6 +574,7 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
           }
         }
       });
+      if (changed) draftsByExRef.current = next;
       return changed ? next : prev;
     });
 
@@ -387,56 +619,73 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
     }
   }, [preselectedExerciseId, exercises]);
 
-  // Debounced auto-save + immediate flush on pagehide/beforeunload/visibilitychange/unmount
+  // Debounced local auto-save + background Google Sheet cloud sync
   useEffect(() => {
     if (!selectedEx) return;
     const exId = selectedEx.id;
     const starter = getStarterCode(selectedEx);
-    const hasExistingDraft = Boolean(savedTimeRef.current[exId] || readStoredDraft(exId));
+    const hasExistingDraft = Boolean(
+      savedTimeRef.current[exId] || cloudSavedTimeRef.current[exId] || readStoredDraft(exId)
+    );
 
     if (code === starter && !hasExistingDraft) return;
 
-    const timer = setTimeout(() => {
+    const localTimer = setTimeout(() => {
       const { savedAt, persisted } = writeStoredDraft(exId, code);
       if (persisted) {
         setDraftSaveError(null);
         setSavedTimeByEx((prev) => ({ ...prev, [exId]: savedAt }));
       } else {
-        setDraftSaveError('Browser storage blocked or full — draft could not be saved.');
+        setDraftSaveError('Browser storage blocked or full — using Google Sheet sync.');
       }
     }, 300);
 
-    return () => clearTimeout(timer);
-  }, [code, selectedEx?.id]);
+    const cloudTimer = hasCloudConfig
+      ? setTimeout(() => {
+          void saveDraftToCloud(exId, code);
+        }, 2500)
+      : null;
+
+    return () => {
+      clearTimeout(localTimer);
+      if (cloudTimer) clearTimeout(cloudTimer);
+    };
+  }, [code, selectedEx?.id, hasCloudConfig]);
 
   useEffect(() => {
-    const flushCurrentDraft = () => {
+    const flushCurrentDraft = (useKeepalive = false) => {
       const cur = selectedExRef.current;
       if (!cur) return;
       const curCode = latestCodeRef.current;
       const starter = getStarterCode(cur);
-      const hasExisting = Boolean(savedTimeRef.current[cur.id] || readStoredDraft(cur.id));
+      const hasExisting = Boolean(
+        savedTimeRef.current[cur.id] || cloudSavedTimeRef.current[cur.id] || readStoredDraft(cur.id)
+      );
       if (curCode !== starter || hasExisting) {
         writeStoredDraft(cur.id, curCode);
+        if (hasCloudConfig) {
+          void saveDraftToCloud(cur.id, curCode, { keepalive: useKeepalive });
+        }
       }
     };
 
+    const handlePageHide = () => flushCurrentDraft(true);
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') {
-        flushCurrentDraft();
+        flushCurrentDraft(true);
       }
     };
 
-    window.addEventListener('pagehide', flushCurrentDraft);
-    window.addEventListener('beforeunload', flushCurrentDraft);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
-      flushCurrentDraft();
-      window.removeEventListener('pagehide', flushCurrentDraft);
-      window.removeEventListener('beforeunload', flushCurrentDraft);
+      flushCurrentDraft(true);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [studentDraftPrefix]);
+  }, [studentDraftPrefix, hasCloudConfig]);
 
   // Helper to switch between programs cleanly without losing unsaved code or results
   const handleSelectExercise = (targetEx: Exercise) => {
@@ -444,19 +693,30 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
     if (current && current.id !== targetEx.id) {
       const currentCode = latestCodeRef.current;
       const starter = getStarterCode(current);
-      const hadDraft = Boolean(savedTimeRef.current[current.id] || readStoredDraft(current.id));
+      const hadDraft = Boolean(
+        savedTimeRef.current[current.id] ||
+          cloudSavedTimeRef.current[current.id] ||
+          readStoredDraft(current.id)
+      );
 
       if (currentCode !== starter || hadDraft) {
-        setDraftsByEx((prev) => ({ ...prev, [current.id]: currentCode }));
+        setDraftsByEx((prev) => {
+          const updated = { ...prev, [current.id]: currentCode };
+          draftsByExRef.current = updated;
+          return updated;
+        });
         const { savedAt, persisted } = writeStoredDraft(current.id, currentCode);
         if (persisted) {
           setSavedTimeByEx((prev) => ({ ...prev, [current.id]: savedAt }));
+        }
+        if (hasCloudConfig) {
+          void saveDraftToCloud(current.id, currentCode);
         }
       }
     }
 
     const stored = readStoredDraft(targetEx.id);
-    const nextCode = draftsByEx[targetEx.id] ?? stored?.code ?? getStarterCode(targetEx);
+    const nextCode = draftsByExRef.current[targetEx.id] ?? stored?.code ?? getStarterCode(targetEx);
     const cachedResults = resultsByEx[targetEx.id];
 
     setSelectedEx(targetEx);
@@ -473,30 +733,53 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
   const handleCodeChange = (newCode: string) => {
     setCode(newCode);
     if (selectedEx) {
-      setDraftsByEx((prev) => ({ ...prev, [selectedEx.id]: newCode }));
+      editedSinceMountRef.current.add(selectedEx.id);
+      setDraftsByEx((prev) => {
+        const updated = { ...prev, [selectedEx.id]: newCode };
+        draftsByExRef.current = updated;
+        return updated;
+      });
     }
   };
 
-  const handleManualSaveDraft = () => {
+  const handleManualSaveDraft = async () => {
     if (!selectedEx) return;
     const exId = selectedEx.id;
     const currentCode = latestCodeRef.current;
     const { savedAt, persisted } = writeStoredDraft(exId, currentCode);
     persistQualityForEx(exId, currentReportEntries, currentPeerReview);
-    setDraftsByEx((prev) => ({ ...prev, [exId]: currentCode }));
+    setDraftsByEx((prev) => {
+      const updated = { ...prev, [exId]: currentCode };
+      draftsByExRef.current = updated;
+      return updated;
+    });
+
+    if (persisted) {
+      setDraftSaveError(null);
+      setSavedTimeByEx((prev) => ({ ...prev, [exId]: savedAt }));
+    }
+
+    let cloudSaved = false;
+    if (hasCloudConfig) {
+      setIsSavingDraft(true);
+      cloudSaved = await saveDraftToCloud(exId, currentCode, { manual: true });
+      setIsSavingDraft(false);
+    }
 
     if (justSavedTimerRef.current !== null) {
       window.clearTimeout(justSavedTimerRef.current);
     }
 
-    if (persisted) {
+    if (cloudSaved) {
       setDraftSaveError(null);
-      setSavedTimeByEx((prev) => ({ ...prev, [exId]: savedAt }));
-      setJustSaved(true);
-      justSavedTimerRef.current = window.setTimeout(() => setJustSaved(false), 1800);
+      setJustSaved('cloud');
+      justSavedTimerRef.current = window.setTimeout(() => setJustSaved('none'), 2200);
+    } else if (persisted) {
+      setJustSaved('local');
+      justSavedTimerRef.current = window.setTimeout(() => setJustSaved('none'), 2200);
     } else {
-      setJustSaved(false);
-      setDraftSaveError('Could not save draft: browser storage is blocked or full.');
+      setJustSaved('none');
+      setDraftSaveError('Could not save draft to Google Sheet or browser storage.');
     }
   };
 
@@ -746,21 +1029,38 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
     setCode(starter);
     setConfirmReset(false);
     if (selectedEx) {
-      removeStoredDraft(selectedEx.id);
+      const exId = selectedEx.id;
+      removeStoredDraft(exId);
+      editedSinceMountRef.current.delete(exId);
+      delete cloudSyncedSignatureRef.current[exId];
+      if (hasCloudConfig) {
+        void SheetService.deleteDraft(
+          settings.googleSheetsUrl,
+          exId,
+          currentUser.regNo,
+          currentUser.email
+        );
+      }
       setDraftSaveError(null);
       setDraftsByEx((prev) => {
         const copy = { ...prev };
-        delete copy[selectedEx.id];
+        delete copy[exId];
+        draftsByExRef.current = copy;
         return copy;
       });
       setSavedTimeByEx((prev) => {
         const copy = { ...prev };
-        delete copy[selectedEx.id];
+        delete copy[exId];
+        return copy;
+      });
+      setCloudSavedTimeByEx((prev) => {
+        const copy = { ...prev };
+        delete copy[exId];
         return copy;
       });
       setResultsByEx((prev) => {
         const copy = { ...prev };
-        delete copy[selectedEx.id];
+        delete copy[exId];
         return copy;
       });
       setPublicTestResult(null);
@@ -788,6 +1088,7 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
   };
 
   const currentSavedTime = selectedEx ? savedTimeByEx[selectedEx.id] : undefined;
+  const currentCloudSavedTime = selectedEx ? cloudSavedTimeByEx[selectedEx.id] : undefined;
 
   return (
     <div className="space-y-4">
@@ -855,7 +1156,20 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
                 <FileCode className="w-4 h-4 text-indigo-600" />
                 Scheduled Questions ({exercises.length})
               </h3>
-              <span className="text-[10px] text-slate-400">Drafts auto-saved</span>
+              {hasCloudConfig ? (
+                <button
+                  type="button"
+                  onClick={() => void syncCloudDrafts(true)}
+                  disabled={cloudSyncStatus === 'loading'}
+                  className="text-[10px] font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 transition disabled:opacity-50"
+                  title="Reload your saved drafts from Google Sheet (for switching between college & home systems)"
+                >
+                  <RefreshCw className={`w-3 h-3 ${cloudSyncStatus === 'loading' ? 'animate-spin' : ''}`} />
+                  <span>{cloudSyncStatus === 'loading' ? 'Syncing...' : 'Sync Sheet'}</span>
+                </button>
+              ) : (
+                <span className="text-[10px] text-slate-400">Local drafts</span>
+              )}
             </div>
             <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
               {exercises.length === 0 ? (
@@ -866,7 +1180,8 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
                 exercises.map((ex, idx) => {
                   const isSelected = selectedEx?.id === ex.id;
                   const exResult = resultsByEx[ex.id];
-                  const hasDraft = Boolean(savedTimeByEx[ex.id]);
+                  const hasCloudDraft = Boolean(cloudSavedTimeByEx[ex.id]);
+                  const hasDraft = Boolean(hasCloudDraft || savedTimeByEx[ex.id] || draftsByEx[ex.id]);
                   const isPassed = exResult?.officialStatus === 'ALL TEST CASES PASSED' || exResult?.publicTestResult?.passed;
                   return (
                     <button
@@ -891,6 +1206,11 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
                         {isPassed ? (
                           <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
                             PASS
+                          </span>
+                        ) : hasCloudDraft ? (
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 border border-sky-200 flex items-center gap-0.5">
+                            <Cloud className="w-2.5 h-2.5" />
+                            <span>SHEET</span>
                           </span>
                         ) : hasDraft ? (
                           <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 border border-indigo-200">
@@ -984,7 +1304,12 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
                   >
                     {exercises.map((ex, idx) => (
                       <option key={ex.id} value={ex.id}>
-                        Q{idx + 1}: {ex.title} ({ex.id}){savedTimeByEx[ex.id] ? ' [Saved]' : ''}
+                        Q{idx + 1}: {ex.title} ({ex.id})
+                        {cloudSavedTimeByEx[ex.id]
+                          ? ' [Sheet Saved]'
+                          : savedTimeByEx[ex.id]
+                          ? ' [Local]'
+                          : ''}
                       </option>
                     ))}
                   </select>
@@ -1018,7 +1343,7 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
 
             {/* Editor Toolbar */}
             <div className="bg-slate-50 px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-mono font-semibold text-slate-800 flex items-center gap-1.5">
                   <FileCode className="w-4 h-4 text-orange-500" />
                   Main.java
@@ -1042,9 +1367,22 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
                   <span className="text-[10px] text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-md font-medium">
                     {draftSaveError}
                   </span>
+                ) : cloudSyncNotice ? (
+                  <span
+                    className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md font-medium flex items-center gap-1"
+                    title={cloudSyncNotice}
+                  >
+                    <CloudOff className="w-3 h-3 shrink-0" />
+                    <span className="truncate max-w-52">{cloudSyncNotice}</span>
+                  </span>
+                ) : currentCloudSavedTime ? (
+                  <span className="text-[10px] text-sky-800 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md font-medium flex items-center gap-1">
+                    <Cloud className="w-3 h-3 text-sky-600" />
+                    <span>Sheet Saved {currentCloudSavedTime}</span>
+                  </span>
                 ) : currentSavedTime ? (
                   <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-medium">
-                    Saved {currentSavedTime}
+                    Local Saved {currentSavedTime}
                   </span>
                 ) : null}
               </div>
@@ -1071,17 +1409,37 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={handleManualSaveDraft}
-                  disabled={!selectedEx}
-                  className={`px-2.5 py-1 text-xs rounded-lg font-semibold transition border flex items-center gap-1 ${
-                    justSaved
+                  onClick={() => void handleManualSaveDraft()}
+                  disabled={!selectedEx || isSavingDraft}
+                  className={`px-2.5 py-1 text-xs rounded-lg font-semibold transition border flex items-center gap-1 disabled:opacity-60 ${
+                    justSaved !== 'none'
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
                       : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
                   }`}
-                  title="Save current code draft for this program"
+                  title={
+                    hasCloudConfig
+                      ? 'Save current code to Google Sheet so you can resume from any computer'
+                      : 'Save current code draft locally'
+                  }
                 >
-                  {justSaved ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Save className="w-3.5 h-3.5 text-indigo-600" />}
-                  <span>{justSaved ? 'Saved!' : 'Save Draft'}</span>
+                  {isSavingDraft ? (
+                    <RefreshCw className="w-3.5 h-3.5 text-indigo-600 animate-spin" />
+                  ) : justSaved !== 'none' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : hasCloudConfig ? (
+                    <Cloud className="w-3.5 h-3.5 text-sky-600" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5 text-indigo-600" />
+                  )}
+                  <span>
+                    {isSavingDraft
+                      ? 'Saving...'
+                      : justSaved === 'cloud'
+                      ? 'Saved to Sheet!'
+                      : justSaved === 'local'
+                      ? 'Saved Locally'
+                      : 'Save Draft'}
+                  </span>
                 </button>
                 <button
                   type="button"

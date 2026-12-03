@@ -202,6 +202,19 @@ export interface Submission {
   qualityArtifact?: QualityArtifactPayload;
 }
 
+export interface StudentDraftRecord {
+  exerciseId: string;
+  regNo: string;
+  studentEmail: string;
+  studentName?: string;
+  code: string;
+  updatedAt: string;
+  qualityState?: {
+    reportEntries?: CodeQualityReportEntry[];
+    peerReview?: PeerReviewRecord;
+  };
+}
+
 export type ViolationType = 
   | 'TAB_SWITCH' 
   | 'FULLSCREEN_EXIT' 

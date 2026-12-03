@@ -33,6 +33,9 @@ function doGet(e) {
         "?action=getLoginAudit",
         "?action=getExamConfig",
         "?action=getRubricTemplates",
+        "?action=getStudentDrafts&regNo=...&email=...",
+        "?action=saveDraft&payload=...",
+        "?action=deleteDraft&payload=...",
         "?action=saveExercise&payload=...",
         "?action=saveExamConfig&payload=...",
         "?action=saveRubricTemplates&payload=...",
@@ -127,6 +130,20 @@ function doPost(e) {
     }
     if (action === 'seedPart1') {
       return jsonResponse(seedPart1Experiments());
+    }
+    if (action === 'saveDraft') {
+      return jsonResponse(saveStudentDraft(payload));
+    }
+    if (action === 'deleteDraft') {
+      return jsonResponse(deleteStudentDraft(payload));
+    }
+    if (action === 'getStudentDrafts') {
+      return jsonResponse(
+        getStudentDrafts(
+          email || (payload && (payload.studentEmail || payload.email)),
+          regNo || (payload && payload.regNo)
+        )
+      );
     }
     if (action === 'login') {
       return jsonResponse(
@@ -298,6 +315,27 @@ function handleApiGet(e) {
         e.parameter.portalRole
       )
     );
+  }
+  if (action === 'getStudentDrafts') {
+    return jsonResponse(getStudentDrafts(e.parameter.email || e.parameter.studentEmail, e.parameter.regNo));
+  }
+  if (action === 'saveDraft') {
+    let payload = {};
+    if (e.parameter.payload) {
+      try { payload = JSON.parse(e.parameter.payload); } catch (pErr) { payload = e.parameter; }
+    } else {
+      payload = e.parameter;
+    }
+    return jsonResponse(saveStudentDraft(payload));
+  }
+  if (action === 'deleteDraft') {
+    let payload = {};
+    if (e.parameter.payload) {
+      try { payload = JSON.parse(e.parameter.payload); } catch (pErr) { payload = e.parameter; }
+    } else {
+      payload = e.parameter;
+    }
+    return jsonResponse(deleteStudentDraft(payload));
   }
   if (action === 'seedPart1') {
     return jsonResponse(seedPart1Experiments());
@@ -1662,8 +1700,169 @@ function setupAllSheets() {
   ensureCoordinatorAuthRow();
   ensureExamConfig();
   ensureRubricTemplates();
+  ensureStudentDraftsSheet();
 
-  return { success: true, message: 'All 10 Google Sheet tabs initialized cleanly (Part 1 Quality & Review column, ExamConfig & RubricTemplates ready).' };
+  return { success: true, message: 'All 11 Google Sheet tabs initialized cleanly (including StudentDrafts for cross-device code sync, ExamConfig & RubricTemplates).' };
+}
+
+// ==============================================================================
+// 9b. CROSS-DEVICE STUDENT CODE DRAFTS (StudentDrafts TAB)
+// ==============================================================================
+function ensureStudentDraftsSheet() {
+  const sheet = getSheet('StudentDrafts');
+  const headers = [
+    'UpdatedAt', 'Official Email', 'Reg No', 'Student Name',
+    'Exercise ID', 'Draft Code', 'Quality & Review JSON'
+  ];
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+  }
+  return sheet;
+}
+
+function saveStudentDraft(payload) {
+  if (!payload) return { success: false, error: 'No draft payload provided.' };
+
+  const exerciseId = String(payload.exerciseId || '').trim();
+  const cleanEmail = String(payload.studentEmail || payload.email || '').trim().toLowerCase();
+  const cleanReg = String(payload.regNo || '').trim().toUpperCase();
+  const stuName = String(payload.studentName || '').trim();
+  const code = payload.code !== undefined && payload.code !== null ? String(payload.code) : '';
+  const qualityStr = payload.qualityState
+    ? (typeof payload.qualityState === 'string' ? payload.qualityState : JSON.stringify(payload.qualityState))
+    : (payload.qualityStateJson ? String(payload.qualityStateJson) : '');
+
+  if (!exerciseId) {
+    return { success: false, error: 'Exercise ID is required to save draft.' };
+  }
+  if (!cleanReg && !cleanEmail) {
+    return { success: false, error: 'Student Reg No or Email is required to save draft.' };
+  }
+
+  const sheet = ensureStudentDraftsSheet();
+  const rows = sheet.getDataRange().getValues();
+  const nowIso = new Date().toISOString();
+  let existingRowIndex = -1;
+
+  for (let i = 1; i < rows.length; i++) {
+    const rEmail = String(rows[i][1] || '').trim().toLowerCase();
+    const rReg = String(rows[i][2] || '').trim().toUpperCase();
+    const rExId = String(rows[i][4] || '').trim();
+    if (rExId !== exerciseId) continue;
+
+    if ((cleanReg && rReg === cleanReg) || (!cleanReg && cleanEmail && rEmail === cleanEmail) || (!rReg && cleanEmail && rEmail === cleanEmail)) {
+      existingRowIndex = i + 1;
+      break;
+    }
+  }
+
+  const rowValues = [
+    nowIso,
+    cleanEmail,
+    cleanReg,
+    stuName,
+    exerciseId,
+    code,
+    qualityStr
+  ];
+
+  if (existingRowIndex > 0) {
+    const targetRange = sheet.getRange(existingRowIndex, 1, 1, rowValues.length);
+    targetRange.setNumberFormat('@');
+    targetRange.setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+    sheet.getRange(sheet.getLastRow(), 1, 1, rowValues.length).setNumberFormat('@');
+  }
+
+  return {
+    success: true,
+    exerciseId: exerciseId,
+    updatedAt: nowIso,
+    message: 'Draft saved to Google Sheet (' + exerciseId + ')!'
+  };
+}
+
+function getStudentDrafts(email, regNo) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanReg = String(regNo || '').trim().toUpperCase();
+  if (!cleanEmail && !cleanReg) {
+    return { success: true, drafts: [] };
+  }
+
+  const sheet = ensureStudentDraftsSheet();
+  const rows = sheet.getDataRange().getValues();
+  if (rows.length <= 1) {
+    return { success: true, drafts: [] };
+  }
+
+  const draftsByEx = {};
+  for (let i = 1; i < rows.length; i++) {
+    const rUpdatedAt = String(rows[i][0] || '').trim();
+    const rEmail = String(rows[i][1] || '').trim().toLowerCase();
+    const rReg = String(rows[i][2] || '').trim().toUpperCase();
+    const rName = String(rows[i][3] || '').trim();
+    const rExId = String(rows[i][4] || '').trim();
+    const rCode = rows[i][5] !== undefined && rows[i][5] !== null ? String(rows[i][5]) : '';
+    const rQualityRaw = rows[i][6] ? String(rows[i][6]) : '';
+
+    if (!rExId) continue;
+
+    const matches = cleanReg
+      ? (rReg ? rReg === cleanReg : (cleanEmail && rEmail === cleanEmail))
+      : (cleanEmail && rEmail === cleanEmail);
+
+    if (!matches) continue;
+
+    let parsedQuality = undefined;
+    if (rQualityRaw && rQualityRaw.charAt(0) === '{') {
+      try { parsedQuality = JSON.parse(rQualityRaw); } catch (qErr) {}
+    }
+
+    draftsByEx[rExId] = {
+      exerciseId: rExId,
+      regNo: rReg || cleanReg,
+      studentEmail: rEmail || cleanEmail,
+      studentName: rName,
+      code: rCode,
+      updatedAt: rUpdatedAt,
+      qualityState: parsedQuality
+    };
+  }
+
+  const drafts = Object.keys(draftsByEx).map(function(k) { return draftsByEx[k]; });
+  return { success: true, drafts: drafts };
+}
+
+function deleteStudentDraft(payload) {
+  if (!payload) return { success: false, error: 'No draft delete payload provided.' };
+  const exerciseId = String(payload.exerciseId || '').trim();
+  const cleanEmail = String(payload.studentEmail || payload.email || '').trim().toLowerCase();
+  const cleanReg = String(payload.regNo || '').trim().toUpperCase();
+
+  if (!exerciseId || (!cleanReg && !cleanEmail)) {
+    return { success: false, error: 'Exercise ID and student identifier are required.' };
+  }
+
+  const sheet = ensureStudentDraftsSheet();
+  const rows = sheet.getDataRange().getValues();
+  for (let i = rows.length - 1; i >= 1; i--) {
+    const rEmail = String(rows[i][1] || '').trim().toLowerCase();
+    const rReg = String(rows[i][2] || '').trim().toUpperCase();
+    const rExId = String(rows[i][4] || '').trim();
+    if (rExId !== exerciseId) continue;
+
+    const matches = cleanReg
+      ? (rReg ? rReg === cleanReg : (cleanEmail && rEmail === cleanEmail))
+      : (cleanEmail && rEmail === cleanEmail);
+
+    if (matches) {
+      sheet.deleteRow(i + 1);
+    }
+  }
+
+  return { success: true, message: 'Draft cleared from Google Sheet.' };
 }
 
 // 10. SEED THE 5 PART 1 EXPERIMENTS (Mapped to The Account Class)
