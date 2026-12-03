@@ -37,9 +37,15 @@ import {
   RotateCcw,
   FlaskConical,
   GraduationCap,
+  Eye,
+  X,
+  FileCode,
+  Send,
+  History,
 } from 'lucide-react';
 import { RubricEvaluationModal } from './RubricEvaluationModal';
 import { LabRecordModal } from '../StudentPortal/LabRecordModal';
+import { getLatestOfficialSubmitIds } from '../../utils/submissionHelpers';
 import {
   buildLegacyRubricBreakdown,
   computeAutoDynamicScores,
@@ -85,6 +91,7 @@ export const LabRecordEvaluations: React.FC<LabRecordEvaluationsProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'SUSPICIOUS'>('ALL');
   const [selectedForEval, setSelectedForEval] = useState<StudentLabRecordSubmission | null>(null);
+  const [viewCodeStudent, setViewCodeStudent] = useState<StudentLabRecordSubmission | null>(null);
   const [previewStudent, setPreviewStudent] = useState<User | null>(null);
 
   // Collapsible Rubric Designer state
@@ -124,6 +131,7 @@ export const LabRecordEvaluations: React.FC<LabRecordEvaluationsProps> = ({
   const modeSubmissions = React.useMemo(
     () =>
       submissions.filter((s) => {
+        if (s.submissionType === 'RUN') return false;
         if (s.assessmentType === 'ESE' || s.assessmentType === 'LAB') {
           return s.assessmentType === evalMode;
         }
@@ -131,6 +139,11 @@ export const LabRecordEvaluations: React.FC<LabRecordEvaluationsProps> = ({
         return evalMode === 'LAB';
       }),
     [submissions, evalMode, modeExerciseIds]
+  );
+
+  const latestOfficialIds = React.useMemo(
+    () => getLatestOfficialSubmitIds(modeSubmissions),
+    [modeSubmissions]
   );
 
   const modeEvaluations = React.useMemo(
@@ -1011,6 +1024,19 @@ export const LabRecordEvaluations: React.FC<LabRecordEvaluationsProps> = ({
                       {/* Actions */}
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          {modeSubmissions.some(
+                            (s) => s.regNo.trim().toUpperCase() === item.regNo.trim().toUpperCase()
+                          ) && (
+                            <button
+                              onClick={() => setViewCodeStudent(item)}
+                              className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold text-xs flex items-center gap-1 border border-indigo-200 transition"
+                              title="View student's Submit Code and earlier attempts"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>View Code</span>
+                            </button>
+                          )}
+
                           {!item.isVerifiedAndApproved && (
                             <button
                               onClick={() => handleAutoEvaluateSingle(item)}
@@ -1124,6 +1150,131 @@ export const LabRecordEvaluations: React.FC<LabRecordEvaluationsProps> = ({
           isFacultyPreview={true}
         />
       )}
+
+      {/* Student Code Inspection Modal (Official Submit Code + Remaining Attempts) */}
+      {viewCodeStudent && (() => {
+        const regKey = viewCodeStudent.regNo.trim().toUpperCase();
+        const allStuSubs = submissions.filter(
+          (s) =>
+            s.regNo.trim().toUpperCase() === regKey &&
+            (s.assessmentType === 'ESE' ? 'ESE' : 'LAB') === evalMode
+        );
+        const officialSubs = allStuSubs.filter((s) => latestOfficialIds.has(s.id));
+        const remainingSubs = allStuSubs.filter((s) => !latestOfficialIds.has(s.id));
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-xs p-4">
+            <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto shadow-2xl text-slate-900">
+              <div className="sticky top-0 bg-white/95 backdrop-blur-md px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 z-10">
+                <div className="flex items-center gap-3">
+                  <FileCode className="w-5 h-5 text-indigo-600" />
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">
+                      Submitted Code: {viewCodeStudent.studentName} ({viewCodeStudent.regNo})
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {officialSubs.length} official Submit Code submission(s) · {remainingSubs.length} remaining attempt(s)
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      const target = viewCodeStudent;
+                      setViewCodeStudent(null);
+                      setSelectedForEval(target);
+                    }}
+                    className={`px-3.5 py-1.5 rounded-lg text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition ${
+                      isEseMode ? 'bg-rose-600 hover:bg-rose-700' : 'bg-indigo-600 hover:bg-indigo-700'
+                    }`}
+                  >
+                    <Award className="w-3.5 h-3.5" />
+                    <span>{viewCodeStudent.isVerifiedAndApproved ? 'Re-Grade' : 'Evaluate Student'}</span>
+                  </button>
+                  <button
+                    onClick={() => setViewCodeStudent(null)}
+                    className="text-slate-400 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 transition"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-6 space-y-6">
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-700">
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Official Submit Code Submissions ({officialSubs.length})</span>
+                  </div>
+                  {officialSubs.length === 0 ? (
+                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
+                      No official Submit Code submissions found for this student in {evalMode} mode.
+                    </div>
+                  ) : (
+                    officialSubs.map((sub) => (
+                      <div key={sub.id} className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50">
+                        <div className="px-4 py-2.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-slate-900">{sub.exerciseTitle || sub.exerciseId}</span>
+                            <span className="font-mono text-[10px] text-slate-400">{sub.timestamp}</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {sub.qualityArtifact && (
+                              <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-[10px]">
+                                Quality: {sub.qualityArtifact.qualityScore}/100
+                              </span>
+                            )}
+                            <span
+                              className={`px-2 py-0.5 rounded font-bold text-[10px] border ${
+                                sub.score === 100
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : sub.score > 0
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-rose-50 text-rose-700 border-rose-200'
+                              }`}
+                            >
+                              {sub.status} ({sub.score}/100)
+                            </span>
+                          </div>
+                        </div>
+                        <pre className="p-4 font-mono text-xs text-slate-900 overflow-x-auto max-h-64 leading-relaxed">
+                          {sub.code}
+                        </pre>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {remainingSubs.length > 0 && (
+                  <details className="border border-slate-200 rounded-xl bg-slate-50/70">
+                    <summary className="px-4 py-3 cursor-pointer text-xs font-bold text-slate-700 flex items-center gap-2 select-none">
+                      <History className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Remaining / Earlier Code Attempts ({remainingSubs.length}) — View Only</span>
+                    </summary>
+                    <div className="p-4 pt-1 space-y-3 border-t border-slate-200">
+                      {remainingSubs.map((sub) => (
+                        <div key={sub.id} className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+                          <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span className="font-semibold text-slate-800">
+                              {sub.exerciseId} · {sub.submissionType === 'RUN' ? 'Practice Run' : 'Earlier Attempt'} ({sub.timestamp})
+                            </span>
+                            <span className="font-mono font-bold text-slate-600">
+                              {sub.status} ({sub.score}/100)
+                            </span>
+                          </div>
+                          <pre className="p-3 font-mono text-[11px] text-slate-800 overflow-x-auto max-h-48 leading-relaxed">
+                            {sub.code}
+                          </pre>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

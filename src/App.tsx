@@ -487,6 +487,7 @@ export default function App() {
     );
     const modeExerciseIds = new Set(modeExercises.map((e) => e.id));
     const modeSubmissions = submissions.filter((s) => {
+      if (s.submissionType === 'RUN') return false;
       if (s.assessmentType === 'ESE' || s.assessmentType === 'LAB') {
         return s.assessmentType === assessmentType;
       }

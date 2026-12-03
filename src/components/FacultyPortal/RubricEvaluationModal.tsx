@@ -21,7 +21,11 @@ import {
   CheckCircle2,
   Check,
   Calculator,
+  Code2,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
+import { getLatestOfficialSubmitIds } from '../../utils/submissionHelpers';
 import {
   buildLegacyRubricBreakdown,
   clampScore,
@@ -42,6 +46,7 @@ interface RubricEvaluationModalProps {
   studentSubmissions: Submission[];
   studentViolations: Violation[];
   rosterStudent?: StudentRecord;
+  focusedExerciseId?: string;
   onSaveEvaluation: (evaluation: StudentLabRecordSubmission) => void;
 }
 
@@ -56,6 +61,7 @@ export const RubricEvaluationModal: React.FC<RubricEvaluationModalProps> = ({
   studentSubmissions,
   studentViolations,
   rosterStudent,
+  focusedExerciseId,
   onSaveEvaluation,
 }) => {
   const criteria = useMemo(
@@ -116,12 +122,32 @@ export const RubricEvaluationModal: React.FC<RubricEvaluationModalProps> = ({
       : submission.isVerifiedAndApproved ?? true
   );
 
+  const latestOfficialIds = useMemo(
+    () => getLatestOfficialSubmitIds(studentSubmissions),
+    [studentSubmissions]
+  );
+
+  const officialSubmissions = useMemo(
+    () => studentSubmissions.filter((s) => latestOfficialIds.has(s.id)),
+    [studentSubmissions, latestOfficialIds]
+  );
+
+  const [showCodePanel, setShowCodePanel] = useState<boolean>(true);
+  const [selectedCodeSubId, setSelectedCodeSubId] = useState<string>('');
+
   useEffect(() => {
     setScores(computeInitialScores());
     setRemarks(buildDefaultRemark());
     setIsApproved(true);
+    const preferred =
+      (focusedExerciseId &&
+        officialSubmissions.find((s) => s.exerciseId === focusedExerciseId)) ||
+      officialSubmissions[0] ||
+      studentSubmissions[0];
+    setSelectedCodeSubId(preferred?.id || '');
+    setShowCodePanel(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [submission.id, submission.regNo, assessmentType, criteria]);
+  }, [submission.id, submission.regNo, assessmentType, criteria, focusedExerciseId]);
 
   if (!isOpen) return null;
 
@@ -338,6 +364,129 @@ export const RubricEvaluationModal: React.FC<RubricEvaluationModalProps> = ({
                 {assessmentExercises.length} {assessmentType} Question(s)
               </span>
             </div>
+          </div>
+
+          {/* Student Submitted Code Preview Panel (Submit Code + Earlier Attempts) */}
+          <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+            <button
+              type="button"
+              onClick={() => setShowCodePanel((prev) => !prev)}
+              className="w-full px-4 py-2.5 bg-slate-50 hover:bg-slate-100/80 flex items-center justify-between text-xs font-bold text-slate-800 transition"
+            >
+              <span className="flex items-center gap-2">
+                <Code2 className="w-4 h-4 text-indigo-600" />
+                <span>
+                  View Submitted Code ({officialSubmissions.length} Official Submit
+                  {officialSubmissions.length === 1 ? '' : 's'}
+                  {studentSubmissions.length > officialSubmissions.length
+                    ? ` · ${studentSubmissions.length - officialSubmissions.length} Earlier Attempt(s)`
+                    : ''}
+                  )
+                </span>
+              </span>
+              {showCodePanel ? (
+                <ChevronUp className="w-4 h-4 text-slate-500" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-500" />
+              )}
+            </button>
+
+            {showCodePanel && (
+              <div className="p-3.5 border-t border-slate-200 space-y-3">
+                {studentSubmissions.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic text-center py-3">
+                    No code submissions recorded yet for this student in {assessmentType} mode.
+                  </p>
+                ) : (
+                  <>
+                    {/* Official Submit Code Tabs */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(officialSubmissions.length > 0 ? officialSubmissions : studentSubmissions).map((s) => {
+                        const isActive = s.id === selectedCodeSubId;
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => setSelectedCodeSubId(s.id)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition flex items-center gap-1.5 ${
+                              isActive
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            <span>{s.exerciseId}</span>
+                            <span
+                              className={`font-mono text-[10px] px-1 rounded ${
+                                isActive
+                                  ? 'bg-white/20 text-white'
+                                  : s.score === 100
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : 'bg-amber-100 text-amber-700'
+                              }`}
+                            >
+                              {s.score}%
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {(() => {
+                      const activeCodeSub =
+                        studentSubmissions.find((s) => s.id === selectedCodeSubId) ||
+                        officialSubmissions[0] ||
+                        studentSubmissions[0];
+                      if (!activeCodeSub) return null;
+                      const sameExHistory = studentSubmissions.filter(
+                        (s) => s.exerciseId === activeCodeSub.exerciseId
+                      );
+                      const isOfficial = latestOfficialIds.has(activeCodeSub.id);
+                      return (
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-semibold text-slate-800">
+                                {activeCodeSub.exerciseTitle || activeCodeSub.exerciseId}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded font-bold text-[10px] ${
+                                  isOfficial
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                }`}
+                              >
+                                {isOfficial ? 'Official Submit Code' : 'Earlier Attempt'}
+                              </span>
+                              {activeCodeSub.qualityArtifact && (
+                                <span className="px-2 py-0.5 rounded font-bold text-[10px] bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                  Quality: {activeCodeSub.qualityArtifact.qualityScore}/100
+                                </span>
+                              )}
+                            </div>
+                            {sameExHistory.length > 1 && (
+                              <select
+                                value={activeCodeSub.id}
+                                onChange={(e) => setSelectedCodeSubId(e.target.value)}
+                                className="bg-slate-50 border border-slate-300 rounded-md px-2 py-0.5 text-[10px] font-semibold text-slate-700"
+                              >
+                                {sameExHistory.map((h, i) => (
+                                  <option key={h.id} value={h.id}>
+                                    {latestOfficialIds.has(h.id) ? '★ Official Submit' : `Attempt #${sameExHistory.length - i}`} — {h.score}% ({h.timestamp})
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                          <pre className="bg-slate-900 text-slate-100 rounded-xl p-3 font-mono text-[11px] overflow-x-auto max-h-56 leading-relaxed">
+                            {activeCodeSub.code}
+                          </pre>
+                        </div>
+                      );
+                    })()}
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Dynamic Rubrics Breakdown */}

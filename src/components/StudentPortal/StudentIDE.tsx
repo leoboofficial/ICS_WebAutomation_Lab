@@ -1031,6 +1031,7 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
       publicLog: pubRes.log,
       privateLog: privRes.log,
       score,
+      submissionType: 'SUBMIT',
       qualityArtifact,
     };
 

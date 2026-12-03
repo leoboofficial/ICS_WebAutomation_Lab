@@ -285,6 +285,7 @@ export class SheetService {
         status: submission.status,
         score: submission.score,
         sourceCode: submission.code,
+        submissionType: submission.submissionType || 'SUBMIT',
         qualityArtifact: submission.qualityArtifact || null,
       },
       violations: violations.map((v) => ({
@@ -507,6 +508,10 @@ export class SheetService {
               assessmentType: (String(item.assessmentType || 'LAB').trim().toUpperCase() === 'ESE'
                 ? 'ESE'
                 : 'LAB') as AssessmentType,
+              submissionType:
+                String(item.submissionType || 'SUBMIT').trim().toUpperCase() === 'RUN'
+                  ? 'RUN'
+                  : 'SUBMIT',
               qualityArtifact,
             };
           });

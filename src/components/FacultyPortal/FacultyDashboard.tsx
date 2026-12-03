@@ -427,6 +427,10 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
             students={students}
             violations={violations}
             loginAudit={loginAudit}
+            evaluations={evaluations}
+            currentUser={currentUser}
+            rubricConfig={rubricConfig}
+            onSaveEvaluation={onSaveEvaluation}
           />
         )}
         {activeSubTab === 'violations' && (

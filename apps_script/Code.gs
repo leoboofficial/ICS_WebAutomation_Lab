@@ -739,11 +739,13 @@ function saveSubmissionAndViolations(payload) {
     ? (typeof sub.qualityArtifact === 'string' ? sub.qualityArtifact : JSON.stringify(sub.qualityArtifact))
     : (sub.qualityArtifactJson ? String(sub.qualityArtifactJson) : '');
 
+  const subType = String(sub.submissionType || 'SUBMIT').trim().toUpperCase() === 'RUN' ? 'RUN' : 'SUBMIT';
+
   const subSheet = getSheet('Submissions');
   const subHeaders = [
     'Timestamp', 'Official Email', 'Recorded Mail ID', 'Reg No', 'Student Name',
     'Exercise ID', 'Exercise Title', 'Status', 'Score', 'Device ID', 'Multi-Student Flag',
-    'Source Code', 'Assessment Type', 'Quality & Review JSON'
+    'Source Code', 'Assessment Type', 'Quality & Review JSON', 'Submission Type'
   ];
   if (subSheet.getLastRow() === 0) {
     subSheet.appendRow(subHeaders);
@@ -754,6 +756,9 @@ function saveSubmissionAndViolations(payload) {
     }
     if (subSheet.getLastColumn() < 14) {
       subSheet.getRange(1, 14).setValue('Quality & Review JSON').setFontWeight('bold');
+    }
+    if (subSheet.getLastColumn() < 15) {
+      subSheet.getRange(1, 15).setValue('Submission Type').setFontWeight('bold');
     }
   }
 
@@ -771,7 +776,8 @@ function saveSubmissionAndViolations(payload) {
     proxyCheck.isFlagged ? proxyCheck.message : 'CLEAR',
     sub.sourceCode || sub.code || '',
     assessmentType,
-    qualityArtifactStr
+    qualityArtifactStr,
+    subType
   ];
   subSheet.appendRow(subRow);
   subSheet.getRange(subSheet.getLastRow(), 1, 1, subRow.length).setNumberFormat('@');
@@ -829,6 +835,7 @@ function getSubmissions() {
     if (rawQuality && rawQuality.charAt(0) === '{') {
       try { parsedQuality = JSON.parse(rawQuality); } catch (qErr) {}
     }
+    const rawSubType = String(row[14] || 'SUBMIT').trim().toUpperCase();
     results.push({
       id: 'SUB_SHEET_' + i,
       timestamp: String(row[0] || ''),
@@ -848,6 +855,7 @@ function getSubmissions() {
       multiStudentAlert: String(row[10] || '') === 'CLEAR' ? '' : String(row[10] || ''),
       code: String(row[11] || ''),
       assessmentType: rawType === 'ESE' ? 'ESE' : 'LAB',
+      submissionType: rawSubType === 'RUN' ? 'RUN' : 'SUBMIT',
       qualityArtifactJson: rawQuality,
       qualityArtifact: parsedQuality
     });
@@ -1717,14 +1725,17 @@ function setupAllSheets() {
     subSheet.appendRow([
       'Timestamp', 'Official Email', 'Recorded Mail ID', 'Reg No', 'Student Name',
       'Exercise ID', 'Exercise Title', 'Status', 'Score', 'Device ID', 'Multi-Student Flag',
-      'Source Code', 'Assessment Type', 'Quality & Review JSON'
+      'Source Code', 'Assessment Type', 'Quality & Review JSON', 'Submission Type'
     ]);
-    subSheet.getRange(1, 1, 1, 14).setFontWeight('bold');
-  } else if (subSheet.getLastColumn() < 14) {
+    subSheet.getRange(1, 1, 1, 15).setFontWeight('bold');
+  } else if (subSheet.getLastColumn() < 15) {
     if (subSheet.getLastColumn() < 13) {
       subSheet.getRange(1, 13).setValue('Assessment Type').setFontWeight('bold');
     }
-    subSheet.getRange(1, 14).setValue('Quality & Review JSON').setFontWeight('bold');
+    if (subSheet.getLastColumn() < 14) {
+      subSheet.getRange(1, 14).setValue('Quality & Review JSON').setFontWeight('bold');
+    }
+    subSheet.getRange(1, 15).setValue('Submission Type').setFontWeight('bold');
   }
 
   const vioSheet = getSheet('Violations');

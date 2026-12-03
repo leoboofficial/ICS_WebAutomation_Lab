@@ -200,6 +200,7 @@ export interface Submission {
   publicPassed: boolean;
   privatePassed: boolean;
   score: number;
+  submissionType?: 'SUBMIT' | 'RUN';
   qualityArtifact?: QualityArtifactPayload;
 }
 
