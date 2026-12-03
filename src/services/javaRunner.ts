@@ -191,6 +191,21 @@ export class JavaRunnerService {
     // Remove comments
     jsCode = jsCode.replace(/\/\*[\s\S]*?\*\/|([^\\:]|^)\/\/.*$/gm, '$1');
 
+    // Extract custom exception classes declared in the file (e.g. class InvalidAgeException extends Exception)
+    const customExceptionDefs: string[] = [];
+    const customExRegex = /\bclass\s+([A-Za-z0-9_]+)\s+extends\s+(?:Exception|RuntimeException|Throwable)\b/g;
+    let exMatch: RegExpExecArray | null;
+    const seenCustomEx = new Set<string>();
+    while ((exMatch = customExRegex.exec(jsCode)) !== null) {
+      const exName = exMatch[1];
+      if (!seenCustomEx.has(exName)) {
+        seenCustomEx.add(exName);
+        customExceptionDefs.push(
+          `class ${exName} extends JavaException { constructor(msg = '') { super(msg, '${exName}'); } }`
+        );
+      }
+    }
+
     // Extract class-level static final constants and static helper methods outside main
     const classConsts: string[] = [];
     const constRegex = /(?:public|private|protected)?\s*static\s+final\s+(?:int|double|float|long|short|byte|boolean|char|String)\s+([A-Za-z0-9_]+)\s*=\s*([^;]+);/g;
@@ -200,7 +215,7 @@ export class JavaRunnerService {
     }
 
     const helperFns: string[] = [];
-    const methodRegex = /(?:public|private|protected)\s+static\s+(?!void\s+main\b)(?:[A-Za-z0-9_<>\[\]]+)\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)\s*\{/g;
+    const methodRegex = /(?:(?:public|private|protected)\s+)?static\s+(?!void\s+main\b)(?:[A-Za-z0-9_<>\[\]]+)\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)\s*(?:throws\s+[A-Za-z0-9_.,\s]+)?\{/g;
     let mMatch: RegExpExecArray | null;
     while ((mMatch = methodRegex.exec(jsCode)) !== null) {
       const fnName = mMatch[1];
@@ -234,8 +249,8 @@ export class JavaRunnerService {
       helperFns.push(`function ${fnName}(${rawParams}) {\n${fnBody}\n}`);
     }
 
-    // Extract main method body using balanced brace matching
-    const mainHeaderMatch = jsCode.match(/public\s+static\s+void\s+main\s*\([^)]*\)\s*\{/);
+    // Extract main method body using balanced brace matching (supports optional throws clause)
+    const mainHeaderMatch = jsCode.match(/(?:public\s+)?static\s+void\s+main\s*\([^)]*\)\s*(?:throws\s+[A-Za-z0-9_.,\s]+)?\{/);
     let body = jsCode;
     if (mainHeaderMatch && mainHeaderMatch.index !== undefined) {
       const startIdx = mainHeaderMatch.index + mainHeaderMatch[0].length;
@@ -277,15 +292,175 @@ export class JavaRunnerService {
       }
     }
 
-    body = [...classConsts, ...helperFns, body].join('\n');
+    body = [...customExceptionDefs, ...classConsts, ...helperFns, body].join('\n');
 
-    // Output statements
-    body = body.replace(/System\.out\.println\s*\((.*?)\);/g, 'println($1);');
-    body = body.replace(/System\.out\.print\s*\((.*?)\);/g, 'print($1);');
-    body = body.replace(/System\.out\.printf\s*\((.*?)\);/g, 'printf($1);');
+    // Balanced delimiter helper for try-with-resources & try/catch rewriting
+    const findBalancedEnd = (src: string, openIdx: number, openCh: string, closeCh: string): number => {
+      let depth = 1;
+      let inStr = false;
+      let inChar = false;
+      let esc = false;
+      for (let i = openIdx + 1; i < src.length; i++) {
+        const ch = src[i];
+        if (esc) { esc = false; continue; }
+        if (ch === '\\') { esc = true; continue; }
+        if (ch === '"' && !inChar) inStr = !inStr;
+        else if (ch === "'" && !inStr) inChar = !inChar;
+        else if (!inStr && !inChar) {
+          if (ch === openCh) depth++;
+          else if (ch === closeCh) {
+            depth--;
+            if (depth === 0) return i;
+          }
+        }
+      }
+      return -1;
+    };
 
-    // Scanner
-    body = body.replace(/Scanner\s+[a-zA-Z0-9_]+\s*=\s*new\s+Scanner\s*\([^)]*\);/g, '// scanner init');
+    // Transform Java try-with-resources (e.g. try (Scanner sc = new Scanner(System.in)) { ... })
+    const transformTryWithResources = (src: string): string => {
+      let out = '';
+      let i = 0;
+      let inStr = false;
+      let inChar = false;
+      let esc = false;
+      while (i < src.length) {
+        const ch = src[i];
+        if (esc) { out += ch; esc = false; i++; continue; }
+        if (ch === '\\' && (inStr || inChar)) { out += ch; esc = true; i++; continue; }
+        if (ch === '"' && !inChar) { inStr = !inStr; out += ch; i++; continue; }
+        if (ch === "'" && !inStr) { inChar = !inChar; out += ch; i++; continue; }
+
+        if (!inStr && !inChar && src.startsWith('try', i)) {
+          const prevOk = i === 0 || !/[A-Za-z0-9_$]/.test(src[i - 1]);
+          const nextOk = i + 3 >= src.length || !/[A-Za-z0-9_$]/.test(src[i + 3]);
+          if (prevOk && nextOk) {
+            let j = i + 3;
+            while (j < src.length && /\s/.test(src[j])) j++;
+            if (src[j] === '(') {
+              const closeParen = findBalancedEnd(src, j, '(', ')');
+              if (closeParen !== -1) {
+                let k = closeParen + 1;
+                while (k < src.length && /\s/.test(src[k])) k++;
+                if (src[k] === '{') {
+                  const resList = src
+                    .slice(j + 1, closeParen)
+                    .split(';')
+                    .map((s) => s.trim())
+                    .filter(Boolean)
+                    .map((stmt) =>
+                      /Scanner\s+/.test(stmt) ? '// scanner init' : `${stmt};`
+                    )
+                    .join('\n');
+                  out += (resList ? `${resList}\n` : '') + 'try {';
+                  i = k + 1;
+                  continue;
+                }
+              }
+            }
+          }
+        }
+        out += ch;
+        i++;
+      }
+      return out;
+    };
+
+    // Transform typed/multi/chained Java catch blocks into JS catch (__err_N)
+    let errCounter = 0;
+    const transformTryCatch = (src: string): string => {
+      let out = '';
+      let i = 0;
+      let inStr = false;
+      let inChar = false;
+      let esc = false;
+      while (i < src.length) {
+        const ch = src[i];
+        if (esc) { out += ch; esc = false; i++; continue; }
+        if (ch === '\\' && (inStr || inChar)) { out += ch; esc = true; i++; continue; }
+        if (ch === '"' && !inChar) { inStr = !inStr; out += ch; i++; continue; }
+        if (ch === "'" && !inStr) { inChar = !inChar; out += ch; i++; continue; }
+
+        if (!inStr && !inChar && src.startsWith('try', i)) {
+          const prevOk = i === 0 || !/[A-Za-z0-9_$]/.test(src[i - 1]);
+          const nextOk = i + 3 >= src.length || !/[A-Za-z0-9_$]/.test(src[i + 3]);
+          if (prevOk && nextOk) {
+            let j = i + 3;
+            while (j < src.length && /\s/.test(src[j])) j++;
+            if (src[j] === '{') {
+              const tryClose = findBalancedEnd(src, j, '{', '}');
+              if (tryClose !== -1) {
+                const innerTry = transformTryCatch(src.slice(j + 1, tryClose));
+                let cursor = tryClose + 1;
+                const catches: Array<{ types: string[]; varName: string; body: string }> = [];
+
+                while (true) {
+                  let cIdx = cursor;
+                  while (cIdx < src.length && /\s/.test(src[cIdx])) cIdx++;
+                  if (!src.startsWith('catch', cIdx) || /[A-Za-z0-9_$]/.test(src[cIdx + 5] || '')) break;
+                  let pIdx = cIdx + 5;
+                  while (pIdx < src.length && /\s/.test(src[pIdx])) pIdx++;
+                  if (src[pIdx] !== '(') break;
+                  const closeParen = findBalancedEnd(src, pIdx, '(', ')');
+                  if (closeParen === -1) break;
+                  let bIdx = closeParen + 1;
+                  while (bIdx < src.length && /\s/.test(src[bIdx])) bIdx++;
+                  if (src[bIdx] !== '{') break;
+                  const closeBrace = findBalancedEnd(src, bIdx, '{', '}');
+                  if (closeBrace === -1) break;
+
+                  const header = src.slice(pIdx + 1, closeParen).trim();
+                  const catchBody = transformTryCatch(src.slice(bIdx + 1, closeBrace));
+                  const hMatch = header.match(/^(?:final\s+)?([A-Za-z0-9_$.|\s]+?)\s+([A-Za-z0-9_$]+)$/);
+                  if (hMatch) {
+                    const types = hMatch[1]
+                      .split('|')
+                      .map((t) => t.trim().split('.').pop() || 'Exception')
+                      .filter(Boolean);
+                    catches.push({ types, varName: hMatch[2], body: catchBody });
+                  } else {
+                    catches.push({ types: ['Exception'], varName: header || 'e', body: catchBody });
+                  }
+                  cursor = closeBrace + 1;
+                }
+
+                if (catches.length > 0) {
+                  const errVar = `__err_${errCounter++}`;
+                  const branches = catches
+                    .map((c, idx) => {
+                      const cond = `__matchJavaException(${errVar}, ${JSON.stringify(c.types)})`;
+                      const prefix = idx === 0 ? `if (${cond})` : `else if (${cond})`;
+                      return `${prefix} {\nlet ${c.varName} = __wrapJavaException(${errVar});\n${c.body}\n}`;
+                    })
+                    .join(' ');
+                  out += `try {\n${innerTry}\n} catch (${errVar}) {\n${branches} else {\nthrow ${errVar};\n}\n}`;
+                } else {
+                  out += `try {\n${innerTry}\n}`;
+                }
+                i = cursor;
+                continue;
+              }
+            }
+          }
+        }
+        out += ch;
+        i++;
+      }
+      return out;
+    };
+
+    body = transformTryWithResources(body);
+    body = transformTryCatch(body);
+
+    // Output statements (System.out and System.err, single-line & multi-line)
+    body = body.replace(/\bSystem\.(?:out|err)\.println\s*\(/g, 'println(');
+    body = body.replace(/\bSystem\.(?:out|err)\.print\s*\(/g, 'print(');
+    body = body.replace(/\bSystem\.(?:out|err)\.printf\s*\(/g, 'printf(');
+
+    // Scanner (including separate declaration + assignment and optional java.util. prefix)
+    body = body.replace(/(?:java\.util\.)?Scanner\s+[a-zA-Z0-9_]+\s*=\s*new\s+(?:java\.util\.)?Scanner\s*\([^)]*\);/g, '// scanner init');
+    body = body.replace(/(?:java\.util\.)?Scanner\s+([a-zA-Z0-9_]+)\s*;/g, 'let $1;');
+    body = body.replace(/[a-zA-Z0-9_]+\s*=\s*new\s+(?:java\.util\.)?Scanner\s*\([^)]*\);/g, '// scanner init');
     body = body.replace(/[a-zA-Z0-9_]+\.nextInt\s*\(\)/g, 'readInt()');
     body = body.replace(/[a-zA-Z0-9_]+\.nextLong\s*\(\)/g, 'readInt()');
     body = body.replace(/[a-zA-Z0-9_]+\.nextDouble\s*\(\)/g, 'readDouble()');
@@ -295,6 +470,10 @@ export class JavaRunnerService {
     body = body.replace(/[a-zA-Z0-9_]+\.hasNextInt\s*\(\)/g, 'hasNextToken()');
     body = body.replace(/[a-zA-Z0-9_]+\.hasNext\s*\(\)/g, 'hasNextToken()');
     body = body.replace(/[a-zA-Z0-9_]+\.close\s*\(\);?/g, '');
+
+    // Primitive numeric type casts (e.g. (double) a / b, (int) x)
+    body = body.replace(/(?<![A-Za-z0-9_])\(\s*(?:double|float)\s*\)\s*/g, '');
+    body = body.replace(/(?<![A-Za-z0-9_])\(\s*(?:int|long|short|byte)\s*\)\s*(\([^()]+\)|[A-Za-z0-9_.]+(?:\([^()]*\))?)/g, 'Math.trunc($1)');
 
     // Arrays (convert before scalar types so type[] and type var[] are handled cleanly)
     body = body.replace(/(?:int|double|float|long|short|byte|boolean|char|String)\[\]\s+([a-zA-Z0-9_]+)\s*=\s*new\s+[a-zA-Z0-9_]+\[(.*?)\]\[(.*?)\];/g, 'let $1 = Array.from({length: $2}, () => new Array($3).fill(0));');
@@ -323,7 +502,8 @@ export class JavaRunnerService {
       body = body.replace(typeReg, 'let $1$2');
     });
 
-    // String methods
+    // String helpers
+    body = body.replace(/\bString\.valueOf\s*\(/g, 'String(');
     body = body.replace(/\.charAt\((.*?)\)/g, '[$1]');
     body = body.replace(/\.equals\((.*?)\)/g, '== $1');
     body = body.replace(/\.equalsIgnoreCase\((.*?)\)/g, '.toLowerCase() == ($1).toLowerCase()');
@@ -367,6 +547,119 @@ export class JavaRunnerService {
       print(parts[parts.length - 1]);
     };
 
+    // Java Exception hierarchy for try / catch / throw
+    class JavaException extends Error {
+      javaType: string;
+      constructor(message = '', javaType = 'Exception') {
+        super(message);
+        this.name = javaType;
+        this.javaType = javaType;
+      }
+      getMessage() {
+        return this.message;
+      }
+      printStackTrace() {
+        println(this.toString());
+      }
+      toString() {
+        return this.message ? `${this.javaType}: ${this.message}` : this.javaType;
+      }
+    }
+
+    const makeExClass = (typeName: string) =>
+      class extends JavaException {
+        constructor(message = '') {
+          super(message, typeName);
+        }
+      };
+
+    const ExceptionCls = makeExClass('Exception');
+    const RuntimeExceptionCls = makeExClass('RuntimeException');
+    const ArithmeticExceptionCls = makeExClass('ArithmeticException');
+    const IllegalArgumentExceptionCls = makeExClass('IllegalArgumentException');
+    const InputMismatchExceptionCls = makeExClass('InputMismatchException');
+    const NumberFormatExceptionCls = makeExClass('NumberFormatException');
+    const ArrayIndexOutOfBoundsExceptionCls = makeExClass('ArrayIndexOutOfBoundsException');
+    const IndexOutOfBoundsExceptionCls = makeExClass('IndexOutOfBoundsException');
+    const NullPointerExceptionCls = makeExClass('NullPointerException');
+    const NoSuchElementExceptionCls = makeExClass('NoSuchElementException');
+    const IOExceptionCls = makeExClass('IOException');
+    const ClassNotFoundExceptionCls = makeExClass('ClassNotFoundException');
+
+    const __wrapJavaException = (err: unknown): JavaException => {
+      if (err instanceof JavaException) return err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const inferred =
+        err instanceof TypeError
+          ? 'NullPointerException'
+          : err instanceof RangeError
+          ? 'IndexOutOfBoundsException'
+          : 'RuntimeException';
+      return new JavaException(msg, inferred);
+    };
+
+    const RUNTIME_EXCEPTION_TYPES = new Set([
+      'RuntimeException',
+      'ArithmeticException',
+      'IllegalArgumentException',
+      'InputMismatchException',
+      'NumberFormatException',
+      'ArrayIndexOutOfBoundsException',
+      'IndexOutOfBoundsException',
+      'NullPointerException',
+      'NoSuchElementException',
+    ]);
+
+    const __matchJavaException = (err: unknown, types: string[]): boolean => {
+      const wrapped = __wrapJavaException(err);
+      if (types.includes('Exception') || types.includes('Throwable')) return true;
+      if (types.includes('RuntimeException') && RUNTIME_EXCEPTION_TYPES.has(wrapped.javaType)) {
+        return true;
+      }
+      if (types.includes('IndexOutOfBoundsException') && wrapped.javaType === 'ArrayIndexOutOfBoundsException') {
+        return true;
+      }
+      if (types.includes('IllegalArgumentException') && wrapped.javaType === 'NumberFormatException') {
+        return true;
+      }
+      return types.includes(wrapped.javaType);
+    };
+
+    const IntegerHelper = {
+      MAX_VALUE: 2147483647,
+      MIN_VALUE: -2147483648,
+      parseInt: (s: unknown) => {
+        const trimmed = String(s ?? '').trim();
+        if (!/^[+-]?\d+$/.test(trimmed)) {
+          throw new NumberFormatExceptionCls(`For input string: "${s}"`);
+        }
+        return parseInt(trimmed, 10);
+      },
+      toString: (n: unknown) => String(n),
+    };
+
+    const DoubleHelper = {
+      parseDouble: (s: unknown) => {
+        const trimmed = String(s ?? '').trim();
+        const val = Number(trimmed);
+        if (!trimmed || Number.isNaN(val)) {
+          throw new NumberFormatExceptionCls(`For input string: "${s}"`);
+        }
+        return val;
+      },
+      toString: (n: unknown) => String(n),
+    };
+
+    const FloatHelper = {
+      parseFloat: DoubleHelper.parseDouble,
+      toString: DoubleHelper.toString,
+    };
+
+    const LongHelper = {
+      parseLong: IntegerHelper.parseInt,
+      toString: IntegerHelper.toString,
+    };
+
     const readToken = () => {
       if (tokenIndex < inputTokens.length) {
         return inputTokens[tokenIndex++];
@@ -376,14 +669,21 @@ export class JavaRunnerService {
 
     const readInt = () => {
       const tok = readToken();
-      const val = parseInt(tok, 10);
-      return isNaN(val) ? 0 : val;
+      if (tok === '') return 0;
+      if (!/^[+-]?\d+$/.test(tok)) {
+        throw new InputMismatchExceptionCls(`For input string: "${tok}"`);
+      }
+      return parseInt(tok, 10);
     };
 
     const readDouble = () => {
       const tok = readToken();
-      const val = parseFloat(tok);
-      return isNaN(val) ? 0.0 : val;
+      if (tok === '') return 0.0;
+      const val = Number(tok);
+      if (Number.isNaN(val)) {
+        throw new InputMismatchExceptionCls(`For input string: "${tok}"`);
+      }
+      return val;
     };
 
     const readLine = () => {
@@ -408,9 +708,57 @@ export class JavaRunnerService {
         'readLine',
         'hasNextToken',
         'Math',
+        'JavaException',
+        'Exception',
+        'RuntimeException',
+        'ArithmeticException',
+        'IllegalArgumentException',
+        'InputMismatchException',
+        'NumberFormatException',
+        'ArrayIndexOutOfBoundsException',
+        'IndexOutOfBoundsException',
+        'NullPointerException',
+        'NoSuchElementException',
+        'IOException',
+        'ClassNotFoundException',
+        '__wrapJavaException',
+        '__matchJavaException',
+        'Integer',
+        'Double',
+        'Float',
+        'Long',
         body
       );
-      runnerFn(println, print, printf, readToken, readInt, readDouble, readLine, hasNextToken, Math);
+      runnerFn(
+        println,
+        print,
+        printf,
+        readToken,
+        readInt,
+        readDouble,
+        readLine,
+        hasNextToken,
+        Math,
+        JavaException,
+        ExceptionCls,
+        RuntimeExceptionCls,
+        ArithmeticExceptionCls,
+        IllegalArgumentExceptionCls,
+        InputMismatchExceptionCls,
+        NumberFormatExceptionCls,
+        ArrayIndexOutOfBoundsExceptionCls,
+        IndexOutOfBoundsExceptionCls,
+        NullPointerExceptionCls,
+        NoSuchElementExceptionCls,
+        IOExceptionCls,
+        ClassNotFoundExceptionCls,
+        __wrapJavaException,
+        __matchJavaException,
+        IntegerHelper,
+        DoubleHelper,
+        FloatHelper,
+        LongHelper
+      );
       if (currentLine.length > 0) {
         outputBuffer.push(currentLine);
       }

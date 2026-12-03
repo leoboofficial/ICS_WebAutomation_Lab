@@ -220,6 +220,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       {/* Main IDE Workspace (Same familiar IDE for both Lab & ESE) */}
       <div>
         <StudentIDE
+          key={(currentUser.regNo || currentUser.email || 'guest').trim().toLowerCase()}
           currentUser={currentUser}
           exercises={visibleExercises}
           onSubmitCode={onSubmitCode}

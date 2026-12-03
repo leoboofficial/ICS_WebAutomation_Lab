@@ -1,0 +1,313 @@
+<html xmlns:o="urn:schemas-microsoft-com:office:office"
+      xmlns:w="urn:schemas-microsoft-com:office:word"
+      xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="utf-8" />
+<title>BCB52005 - Part 1 Lab Experiments Manual (The Account Class)</title>
+<!--[if gte mso 9]>
+<xml>
+  <w:WordDocument>
+    <w:View>Print</w:View>
+    <w:Zoom>100</w:Zoom>
+    <w:DoNotOptimizeForBrowser/>
+  </w:WordDocument>
+</xml>
+<![endif]-->
+<style>
+  @page {
+    size: A4;
+    margin: 2cm 2cm 2cm 2cm;
+  }
+  body {
+    font-family: "Calibri", "Arial", sans-serif;
+    font-size: 11pt;
+    line-height: 1.45;
+    color: #1e293b;
+  }
+  .header-box {
+    border-bottom: 2px solid #1e3a8a;
+    padding-bottom: 10px;
+    margin-bottom: 16px;
+    text-align: center;
+  }
+  .univ {
+    font-size: 14pt;
+    font-weight: bold;
+    color: #0f172a;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .course {
+    font-size: 12.5pt;
+    font-weight: bold;
+    color: #1e3a8a;
+    margin-top: 4px;
+  }
+  .sub {
+    font-size: 10.5pt;
+    color: #475569;
+    margin-top: 2px;
+  }
+  h2 {
+    font-size: 12.5pt;
+    color: #1e3a8a;
+    border-bottom: 1px solid #cbd5e1;
+    padding-bottom: 4px;
+    margin-top: 18px;
+    margin-bottom: 8px;
+  }
+  h3 {
+    font-size: 11.5pt;
+    color: #0f172a;
+    background-color: #f1f5f9;
+    border-left: 4px solid #1e3a8a;
+    padding: 6px 10px;
+    margin-top: 16px;
+    margin-bottom: 8px;
+  }
+  p {
+    margin: 6px 0;
+  }
+  ul {
+    margin: 4px 0 8px 18px;
+    padding: 0;
+  }
+  li {
+    margin-bottom: 3px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 10px 0 14px 0;
+    font-size: 10pt;
+  }
+  th, td {
+    border: 1px solid #94a3b8;
+    padding: 6px 8px;
+    vertical-align: top;
+    text-align: left;
+  }
+  th {
+    background-color: #1e3a8a;
+    color: #ffffff;
+    font-weight: bold;
+  }
+  pre, code {
+    font-family: "Consolas", "Courier New", monospace;
+    font-size: 9.5pt;
+  }
+  .io-box {
+    background-color: #f8fafc;
+    border: 1px solid #cbd5e1;
+    padding: 6px 8px;
+    white-space: pre-wrap;
+    font-family: "Consolas", "Courier New", monospace;
+    font-size: 9.5pt;
+  }
+  .spec-box {
+    background-color: #f8fafc;
+    border: 1px solid #cbd5e1;
+    padding: 10px 12px;
+    margin: 8px 0 12px 0;
+  }
+</style>
+</head>
+<body>
+
+  <div class="header-box">
+    <div class="univ">Hindustan Institute of Technology and Science (Deemed to be University)</div>
+    <div class="course">BCB52005 — Industry Coding Standard with Web Script Automation Lab</div>
+    <div class="sub">Part 1 Laboratory Manual: Java Coding Standards, Static Code Analysis &amp; Peer Code Review</div>
+  </div>
+
+  <h2>1. List of Part 1 Lab Experiments (Overview)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 8%;">Expt.</th>
+        <th style="width: 12%;">Exercise ID</th>
+        <th style="width: 34%;">Experiment Title</th>
+        <th style="width: 34%;">Core Industry Standard Focus</th>
+        <th style="width: 12%;">Difficulty</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Exp 1</td>
+        <td><code>P1_EXP1</code></td>
+        <td>Industry Naming Conventions &amp; Refactoring (The Account Class)</td>
+        <td>Google Java Style <code>lowerCamelCase</code> identifiers, method naming, and <code>private static final UPPER_SNAKE_CASE</code> constants.</td>
+        <td>Easy</td>
+      </tr>
+      <tr>
+        <td>Exp 2</td>
+        <td><code>P1_EXP2</code></td>
+        <td>Code Formatting, Indentation &amp; Magic Constant Elimination (The Account Class)</td>
+        <td>4-space indentation, K&amp;R braces, operator spacing, &le;100-char lines, single-statement lines, and named constants.</td>
+        <td>Easy</td>
+      </tr>
+      <tr>
+        <td>Exp 3</td>
+        <td><code>P1_EXP3</code></td>
+        <td>Javadoc Commenting &amp; Dead Code Cleanup (The Account Class)</td>
+        <td>Class &amp; method Javadoc (<code>/** ... */</code>, <code>@param</code>, <code>@return</code>) and removal of commented-out dead code.</td>
+        <td>Medium</td>
+      </tr>
+      <tr>
+        <td>Exp 4</td>
+        <td><code>P1_EXP4</code></td>
+        <td>Static Code Analysis &amp; Code-Quality Report (The Account Class)</td>
+        <td>PMD/SpotBugs defect cleanup (unused vars, <code>String ==</code>, resource leak, magic literals, deep nesting) + formal Code-Quality Report.</td>
+        <td>Medium</td>
+      </tr>
+      <tr>
+        <td>Exp 5</td>
+        <td><code>P1_EXP5</code></td>
+        <td>Peer Code Review Exercise &amp; Final Refactoring (The Account Class)</td>
+        <td>End-to-end Google Java Style compliance (&ge;90/100 Quality Score) + 6-item Peer Code Review Checklist with comments &amp; resolutions.</td>
+        <td>Hard</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>2. Common OOP Problem Specification (The Account Class)</h2>
+  <div class="spec-box">
+    <p>All 5 Part 1 experiments are mapped to the <strong>Account</strong> class and its test driver (<code>Main</code>):</p>
+    <ul>
+      <li><code>private int id</code> (default <code>0</code>)</li>
+      <li><code>private float balance</code> (default <code>100.0f</code>)</li>
+      <li><code>private float annualInterestRate</code> (default <code>0.0f</code>, stored as a percentage e.g. <code>4.5</code> for <code>4.5%</code>)</li>
+      <li>No-arg constructor <code>Account()</code> and parameterized constructor <code>Account(int id, float balance, float annualInterestRate)</code></li>
+      <li>Accessor (getter) and mutator (setter) methods for <code>id</code>, <code>balance</code>, and <code>annualInterestRate</code></li>
+      <li><code>getMonthlyInterestRate()</code> returning <code>(annualInterestRate / 100.0f) / 12.0f</code></li>
+      <li><code>getMonthlyInterest()</code> returning <code>balance * getMonthlyInterestRate()</code></li>
+      <li><code>withdraw(float amount)</code> and <code>deposit(float amount)</code></li>
+      <li><strong>Test Program:</strong> Create an <code>Account</code> with <code>id = 1122</code>, <code>balance = $20,000</code>, <code>annualInterestRate = 4.5%</code>; withdraw <code>$2,500</code>; deposit <code>$3,000</code>; print ID, updated balance, monthly interest rate, and monthly interest.</li>
+    </ul>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 50%;">Public Test Case (Visible to Student)</th>
+        <th style="width: 50%;">Hidden Test Case (Automated Evaluation)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>
+          <strong>Input:</strong>
+          <div class="io-box">1122 20000 4.5 2500 3000</div>
+          <strong>Expected Output:</strong>
+          <div class="io-box">Account ID: 1122
+Balance: 20500.00
+Monthly Interest Rate: 0.00375
+Monthly Interest: 76.88</div>
+        </td>
+        <td>
+          <strong>Input:</strong>
+          <div class="io-box">1001 10000 6.0 1500 500</div>
+          <strong>Expected Output:</strong>
+          <div class="io-box">Account ID: 1001
+Balance: 9000.00
+Monthly Interest Rate: 0.00500
+Monthly Interest: 45.00</div>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>3. Detailed Experiment Specifications</h2>
+
+  <h3>Experiment 1 (P1_EXP1): Industry Naming Conventions &amp; Refactoring (The Account Class)</h3>
+  <p><strong>Aim:</strong> Refactor non-compliant identifiers in the provided <code>Account</code> class and <code>Main</code> driver to strictly follow Google Java Style naming conventions.</p>
+  <p><strong>Tasks Required:</strong></p>
+  <ul>
+    <li>Rename snake_case and abbreviated fields/variables (<code>acc_id</code>, <code>bal_amt</code>, <code>ann_rate</code>, <code>w_amt</code>, <code>d_amt</code>, <code>i</code>, <code>b</code>, <code>r</code>, <code>s</code>, <code>acc_obj</code>) to descriptive <code>lowerCamelCase</code> names (<code>id</code>, <code>balance</code>, <code>annualInterestRate</code>, <code>withdrawAmount</code>, <code>depositAmount</code>, <code>scanner</code>, <code>account</code>).</li>
+    <li>Rename non-compliant methods (<code>get_id</code>, <code>set_id</code>, <code>get_bal</code>, <code>set_bal</code>, <code>get_rate</code>, <code>set_rate</code>, <code>Get_Monthly_Rate</code>, <code>Get_Monthly_Int</code>, <code>Withdraw_Amt</code>, <code>Deposit_Amt</code>) to <code>lowerCamelCase</code> (<code>getId</code>, <code>setId</code>, <code>getBalance</code>, <code>setBalance</code>, <code>getAnnualInterestRate</code>, <code>setAnnualInterestRate</code>, <code>getMonthlyInterestRate</code>, <code>getMonthlyInterest</code>, <code>withdraw</code>, <code>deposit</code>).</li>
+    <li>Convert <code>def_bal</code> and hardcoded numeric literals (<code>100.0f</code>, <code>12.0f</code>) into <code>private static final UPPER_SNAKE_CASE</code> constants.</li>
+    <li>Achieve a Quality Score &ge; 90/100 and pass both Public and Hidden test cases.</li>
+  </ul>
+
+  <h3>Experiment 2 (P1_EXP2): Code Formatting, Indentation &amp; Magic Constant Elimination (The Account Class)</h3>
+  <p><strong>Aim:</strong> Apply industry code formatting rules and eliminate magic literals inside the <code>Account</code> class implementation.</p>
+  <p><strong>Tasks Required:</strong></p>
+  <ul>
+    <li>Convert tab indentation, Allman-style newline braces (<code>{</code> on its own line), cramped operators (<code>a=b+c</code>), and multi-statement lines into standard 4-space K&amp;R formatting.</li>
+    <li>Ensure all lines remain &le; 100 characters and insert proper spacing around operators and control keywords.</li>
+    <li>Replace magic constants (<code>100.0f</code> default balance, <code>100.0f</code> percentage divisor, <code>12.0f</code> months per year) with named <code>private static final UPPER_SNAKE_CASE</code> constants (<code>DEFAULT_BALANCE</code>, <code>PERCENT_DIVISOR</code>, <code>MONTHS_IN_YEAR</code>).</li>
+    <li>Add Javadoc, close the <code>Scanner</code> resource, and verify &ge; 90/100 Quality Score.</li>
+  </ul>
+
+  <h3>Experiment 3 (P1_EXP3): Javadoc Commenting &amp; Dead Code Cleanup (The Account Class)</h3>
+  <p><strong>Aim:</strong> Document the <code>Account</code> class and test driver according to Javadoc standards and remove obsolete commented-out dead code.</p>
+  <p><strong>Tasks Required:</strong></p>
+  <ul>
+    <li>Add class-level Javadoc blocks (<code>/** ... */</code>) directly above <code>class Account</code> and <code>public class Main</code>.</li>
+    <li>Add method-level Javadoc blocks with <code>@param</code> and <code>@return</code> tags for both constructors, all getters/setters, <code>getMonthlyInterestRate()</code>, <code>getMonthlyInterest()</code>, <code>withdraw()</code>, <code>deposit()</code>, and <code>main()</code>.</li>
+    <li>Remove all commented-out dead code lines (such as legacy fees, old calculations, and debug prints).</li>
+    <li>Verify zero documentation/dead-code warnings and pass all functional test cases.</li>
+  </ul>
+
+  <h3>Experiment 4 (P1_EXP4): Static Code Analysis &amp; Code-Quality Report (The Account Class)</h3>
+  <p><strong>Aim:</strong> Execute automated static code analysis on the <code>Account</code> program, remediate every HIGH and MEDIUM defect, and prepare a formal Code-Quality Report.</p>
+  <p><strong>Tasks Required:</strong></p>
+  <ul>
+    <li>Run the <strong>Lint &amp; Static Analysis</strong> engine to detect:
+      <ul>
+        <li>Unused local variables (<code>PMD-UNUSED-VAR</code>: <code>tempFee</code>, <code>auditFlag</code>)</li>
+        <li>Unsafe String reference comparison (<code>SB-STR-EQ</code>: <code>accountMode == "ACTIVE"</code> &rarr; <code>"ACTIVE".equals(accountMode)</code> or clean guard)</li>
+        <li>Unclosed I/O resource (<code>PMD-RES-LEAK</code>: missing <code>scanner.close()</code>)</li>
+        <li>Magic numeric literals (<code>PMD-MAGIC-NUM</code>: <code>100.0f</code>, <code>12.0f</code>)</li>
+        <li>Deep conditional nesting in <code>withdraw()</code> (<code>PMD-DEEP-NEST</code>)</li>
+      </ul>
+    </li>
+    <li>Refactor the code to eliminate every flagged defect and reach &ge; 90/100 Quality Score.</li>
+    <li>Click <strong>Import Detected Issues</strong> in the Code-Quality Report table and document each issue alongside the exact fix applied before submitting.</li>
+  </ul>
+
+  <h3>Experiment 5 (P1_EXP5): Peer Code Review Exercise &amp; Final Refactoring (The Account Class)</h3>
+  <p><strong>Aim:</strong> Conduct an end-to-end coding standard refactoring of the <code>Account</code> class combined with a structured Peer Code Review exercise.</p>
+  <p><strong>Tasks Required:</strong></p>
+  <ul>
+    <li>Refactor the entire non-compliant starter code (fixing naming violations, tab/Allman formatting, missing Javadoc, commented-out dead code, unused variables, <code>String ==</code> defects, magic literals, and unclosed <code>Scanner</code>) to achieve &ge; 90/100 Quality Score.</li>
+    <li>Document all remediated defects in the <strong>Code-Quality Report</strong>.</li>
+    <li>Complete the 6-item <strong>Peer Review Checklist</strong> tab (Reviewer Name, Reviewer RegNo, Overall Verdict, per-item Status, Review Comments, and Resolutions).</li>
+    <li>Verify both Public and Hidden test cases and export the official A4 Practical Lab Record PDF.</li>
+  </ul>
+
+  <h2>4. Evaluation Rubric (Part 1 Lab — 10 Marks per Experiment)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 30%;">Criterion</th>
+        <th style="width: 15%;">Max Marks</th>
+        <th style="width: 55%;">Evaluation Basis</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Coding Standards &amp; Refactoring</td>
+        <td>3</td>
+        <td>Naming conventions, 4-space K&amp;R formatting, and named constant extraction.</td>
+      </tr>
+      <tr>
+        <td>Static Analysis &amp; Quality Report</td>
+        <td>3</td>
+        <td>Automated Quality Score (&ge; 90/100) and completeness of Code-Quality Report fixes.</td>
+      </tr>
+      <tr>
+        <td>Peer Review &amp; Documentation</td>
+        <td>2</td>
+        <td>Class/method Javadoc coverage and completed 6-item Peer Review Checklist.</td>
+      </tr>
+      <tr>
+        <td>Functional Test Execution</td>
+        <td>2</td>
+        <td>Passing both Public and Hidden OpenJDK 17 test cases for the <code>Account</code> class.</td>
+      </tr>
+    </tbody>
+  </table>
+
+</body>
+</html>
