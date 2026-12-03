@@ -23,6 +23,7 @@ interface StudentDashboardProps {
   examConfig?: ExamModeConfig;
   onSubmitCode: (submission: Submission, localViolations: Violation[]) => void;
   onSubmitLabRecord?: (record: StudentLabRecordSubmission) => void;
+  onRefreshExercises?: () => Promise<void> | void;
   settings: SystemSettings;
 }
 
@@ -35,6 +36,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   examConfig,
   onSubmitCode,
   onSubmitLabRecord,
+  onRefreshExercises,
   settings,
 }) => {
   const [selectedExerciseId] = useState<string | null>(null);
@@ -49,6 +51,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       return isEseMode ? exType === 'ESE' : exType === 'LAB';
     });
   }, [exercises, isEseMode]);
+
+  const visibilityMismatchHint = useMemo(() => {
+    if (visibleExercises.length > 0 || exercises.length === 0) return null;
+    if (!isEseMode) {
+      return `${exercises.length} ESE Practical question(s) exist in the Sheet, while Regular Lab Mode is active. Ask your faculty to mark them as LAB or enable ESE Exam Mode.`;
+    }
+    return `${exercises.length} regular Lab exercise(s) exist, while ESE Exam Mode is active with 0 ESE questions.`;
+  }, [exercises.length, visibleExercises.length, isEseMode]);
 
   const visibleExerciseIds = useMemo(
     () => new Set(visibleExercises.map((e) => e.id)),
@@ -224,6 +234,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           currentUser={currentUser}
           exercises={visibleExercises}
           onSubmitCode={onSubmitCode}
+          onRefreshExercises={onRefreshExercises}
+          visibilityMismatchHint={visibilityMismatchHint}
           settings={settings}
           preselectedExerciseId={selectedExerciseId}
         />

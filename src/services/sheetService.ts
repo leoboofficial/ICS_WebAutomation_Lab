@@ -22,39 +22,74 @@ import {
  */
 export class SheetService {
   /**
+   * Fetch active exercises from Google Sheets via Apps Script GET with retry & status reporting
+   */
+  static async fetchActiveExercisesDetailed(
+    sheetUrl: string
+  ): Promise<{ ok: boolean; exercises: Exercise[]; error?: string }> {
+    if (!sheetUrl || !sheetUrl.startsWith('http')) {
+      return { ok: false, exercises: [], error: 'Google Sheet URL is not configured.' };
+    }
+
+    const mapExercises = (data: any[]): Exercise[] =>
+      data.map((item: any, idx: number) => ({
+        id: item.id || `EX_${idx + 1}`,
+        title: item.title || `Exercise ${idx + 1}`,
+        description: item.description || '',
+        category: item.category || 'Basic Java & Operators',
+        difficulty: (item.difficulty as 'Easy' | 'Medium' | 'Hard') || 'Easy',
+        openTime: item.openTime || new Date(Date.now() - 3600000).toISOString(),
+        closeTime: item.closeTime || new Date(Date.now() + 3600000 * 24 * 30).toISOString(),
+        publicInput: item.publicInput !== undefined ? String(item.publicInput) : '',
+        publicOutput: item.publicOutput !== undefined ? String(item.publicOutput) : '',
+        privateInput: item.privateInput !== undefined ? String(item.privateInput) : '',
+        privateOutput: item.privateOutput !== undefined ? String(item.privateOutput) : '',
+        starterCode: item.starterCode || item.starter_code || item.starter || '',
+        assessmentType: (String(item.assessmentType || 'LAB').trim().toUpperCase() === 'ESE'
+          ? 'ESE'
+          : 'LAB') as AssessmentType,
+      }));
+
+    let lastError = 'Failed to fetch exercises from Google Sheets.';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const url = `${sheetUrl}${sheetUrl.includes('?') ? '&' : '?'}action=getActiveExercises&t=${Date.now()}`;
+        const response = await fetch(url);
+        if (response.ok) {
+          const text = await response.text();
+          let data: any = null;
+          try {
+            data = JSON.parse(text);
+          } catch {
+            lastError = 'Apps Script returned invalid JSON instead of exercises.';
+          }
+          if (Array.isArray(data)) {
+            return { ok: true, exercises: mapExercises(data) };
+          }
+          if (data && typeof data.error === 'string') {
+            lastError = data.error;
+          }
+        } else {
+          lastError = `Apps Script returned HTTP ${response.status}.`;
+        }
+      } catch (err: any) {
+        lastError = err?.message || 'Network error fetching exercises.';
+      }
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 650));
+      }
+    }
+
+    console.warn('Failed to fetch active exercises from Google Sheets:', lastError);
+    return { ok: false, exercises: [], error: lastError };
+  }
+
+  /**
    * Fetch active exercises from Google Sheets via Apps Script GET
    */
   static async fetchActiveExercises(sheetUrl: string): Promise<Exercise[]> {
-    if (!sheetUrl || !sheetUrl.startsWith('http')) return [];
-    try {
-      const url = `${sheetUrl}${sheetUrl.includes('?') ? '&' : '?'}action=getActiveExercises&t=${Date.now()}`;
-      const response = await fetch(url);
-      if (response.ok) {
-        const data = await response.json();
-        if (Array.isArray(data)) {
-          return data.map((item: any, idx: number) => ({
-            id: item.id || `EX_${idx + 1}`,
-            title: item.title || `Exercise ${idx + 1}`,
-            description: item.description || '',
-            category: item.category || 'Basic Java & Operators',
-            difficulty: (item.difficulty as 'Easy' | 'Medium' | 'Hard') || 'Easy',
-            openTime: item.openTime || new Date(Date.now() - 3600000).toISOString(),
-            closeTime: item.closeTime || new Date(Date.now() + 3600000 * 24 * 30).toISOString(),
-            publicInput: item.publicInput !== undefined ? String(item.publicInput) : '',
-            publicOutput: item.publicOutput !== undefined ? String(item.publicOutput) : '',
-            privateInput: item.privateInput !== undefined ? String(item.privateInput) : '',
-            privateOutput: item.privateOutput !== undefined ? String(item.privateOutput) : '',
-            starterCode: item.starterCode || item.starter_code || item.starter || '',
-            assessmentType: (String(item.assessmentType || 'LAB').trim().toUpperCase() === 'ESE'
-              ? 'ESE'
-              : 'LAB') as AssessmentType,
-          }));
-        }
-      }
-    } catch (err) {
-      console.warn('Failed to fetch active exercises from Google Sheets:', err);
-    }
-    return [];
+    const res = await SheetService.fetchActiveExercisesDetailed(sheetUrl);
+    return res.exercises;
   }
 
   /**

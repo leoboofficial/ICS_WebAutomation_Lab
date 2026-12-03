@@ -52,6 +52,8 @@ interface StudentIDEProps {
   currentUser: User;
   exercises: Exercise[];
   onSubmitCode: (submission: Submission, localViolations: Violation[]) => void;
+  onRefreshExercises?: () => Promise<void> | void;
+  visibilityMismatchHint?: string | null;
   settings: SystemSettings;
   preselectedExerciseId?: string | null;
 }
@@ -73,6 +75,8 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
   currentUser,
   exercises,
   onSubmitCode,
+  onRefreshExercises,
+  visibilityMismatchHint,
   settings,
   preselectedExerciseId,
 }) => {
@@ -1159,10 +1163,17 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
               {hasCloudConfig ? (
                 <button
                   type="button"
-                  onClick={() => void syncCloudDrafts(true)}
+                  onClick={() => {
+                    void (async () => {
+                      if (onRefreshExercises) {
+                        await onRefreshExercises();
+                      }
+                      await syncCloudDrafts(true);
+                    })();
+                  }}
                   disabled={cloudSyncStatus === 'loading'}
                   className="text-[10px] font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 transition disabled:opacity-50"
-                  title="Reload your saved drafts from Google Sheet (for switching between college & home systems)"
+                  title="Reload scheduled questions and your saved drafts from Google Sheet"
                 >
                   <RefreshCw className={`w-3 h-3 ${cloudSyncStatus === 'loading' ? 'animate-spin' : ''}`} />
                   <span>{cloudSyncStatus === 'loading' ? 'Syncing...' : 'Sync Sheet'}</span>
@@ -1173,8 +1184,27 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
             </div>
             <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
               {exercises.length === 0 ? (
-                <div className="text-center py-5 text-slate-400 text-xs">
-                  No questions scheduled yet.
+                <div className="text-center py-4 px-2 space-y-2">
+                  <div className="text-slate-500 text-xs font-medium">
+                    {visibilityMismatchHint || 'No questions scheduled yet.'}
+                  </div>
+                  {hasCloudConfig && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void (async () => {
+                          if (onRefreshExercises) {
+                            await onRefreshExercises();
+                          }
+                          await syncCloudDrafts(true);
+                        })();
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-semibold inline-flex items-center gap-1.5 transition"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Reload Questions from Sheet</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 exercises.map((ex, idx) => {

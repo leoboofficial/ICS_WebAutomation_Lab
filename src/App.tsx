@@ -163,49 +163,56 @@ export default function App() {
     };
   });
 
-  // Sync exercises, faculty, students, evaluations, submissions, loginAudit, examConfig & rubricConfig directly from Google Sheets
+  // Sync exercises & examConfig first (prevents Apps Script burst throttling), then sync secondary tabs
   React.useEffect(() => {
-    if (settings.googleSheetsUrl && settings.googleSheetsUrl.startsWith('http')) {
-      SheetService.fetchActiveExercises(settings.googleSheetsUrl).then((fetched) => {
-        setExercises(fetched);
-      });
+    if (!settings.googleSheetsUrl || !settings.googleSheetsUrl.startsWith('http')) return;
+    let cancelled = false;
+    const sheetUrl = settings.googleSheetsUrl;
 
-      SheetService.fetchFaculty(settings.googleSheetsUrl).then((fetchedFaculty) => {
-        setFaculty(fetchedFaculty);
-      });
+    const syncAll = async () => {
+      const [exRes, cfg] = await Promise.all([
+        SheetService.fetchActiveExercisesDetailed(sheetUrl),
+        SheetService.fetchExamConfig(sheetUrl),
+      ]);
+      if (cancelled) return;
+      if (exRes.ok) {
+        setExercises(exRes.exercises);
+      }
+      setExamConfig(cfg);
 
-      SheetService.fetchStudents(settings.googleSheetsUrl).then((fetchedStudents) => {
-        setStudents(fetchedStudents);
-      });
+      // Wave 2: student/faculty rosters & submissions
+      const [fetchedFaculty, fetchedStudents, fetchedSubs] = await Promise.all([
+        SheetService.fetchFaculty(sheetUrl),
+        SheetService.fetchStudents(sheetUrl),
+        SheetService.fetchSubmissions(sheetUrl),
+      ]);
+      if (cancelled) return;
+      setFaculty(fetchedFaculty);
+      setStudents(fetchedStudents);
+      if (fetchedSubs.length > 0) {
+        setSubmissions(fetchedSubs);
+      }
 
-      SheetService.fetchSubmissions(settings.googleSheetsUrl).then((fetchedSubs) => {
-        if (fetchedSubs.length > 0) {
-          setSubmissions(fetchedSubs);
-        }
-      });
+      // Wave 3: evaluations, login audit & rubrics
+      const [fetchedEvals, fetchedAudit, fetchedRubrics] = await Promise.all([
+        SheetService.fetchEvaluations(sheetUrl),
+        SheetService.fetchLoginAudit(sheetUrl),
+        SheetService.fetchRubricTemplates(sheetUrl),
+      ]);
+      if (cancelled) return;
+      setEvaluations(fetchedEvals);
+      setLoginAudit(fetchedAudit);
+      setRubricConfig(fetchedRubrics);
+      try {
+        localStorage.setItem(EVALUATIONS_STORAGE_KEY, JSON.stringify(fetchedEvals));
+        localStorage.setItem(LOGIN_AUDIT_STORAGE_KEY, JSON.stringify(fetchedAudit));
+      } catch (e) {}
+    };
 
-      SheetService.fetchEvaluations(settings.googleSheetsUrl).then((fetchedEvals) => {
-        setEvaluations(fetchedEvals);
-        try {
-          localStorage.setItem(EVALUATIONS_STORAGE_KEY, JSON.stringify(fetchedEvals));
-        } catch (e) {}
-      });
-
-      SheetService.fetchLoginAudit(settings.googleSheetsUrl).then((fetchedAudit) => {
-        setLoginAudit(fetchedAudit);
-        try {
-          localStorage.setItem(LOGIN_AUDIT_STORAGE_KEY, JSON.stringify(fetchedAudit));
-        } catch (e) {}
-      });
-
-      SheetService.fetchExamConfig(settings.googleSheetsUrl).then((cfg) => {
-        setExamConfig(cfg);
-      });
-
-      SheetService.fetchRubricTemplates(settings.googleSheetsUrl).then((tmpl) => {
-        setRubricConfig(tmpl);
-      });
-    }
+    void syncAll();
+    return () => {
+      cancelled = true;
+    };
   }, [settings.googleSheetsUrl]);
 
   // Modals
@@ -237,8 +244,10 @@ export default function App() {
       const syncResult = await SheetService.saveExercise(settings.googleSheetsUrl, newEx);
       if (syncResult.success) {
         showToast(`Synced "${newEx.title}" to Google Sheet Exercises tab with Starter Code!`);
-        const fresh = await SheetService.fetchActiveExercises(settings.googleSheetsUrl);
-        setExercises(fresh);
+        const freshRes = await SheetService.fetchActiveExercisesDetailed(settings.googleSheetsUrl);
+        if (freshRes.ok) {
+          setExercises(freshRes.exercises);
+        }
       } else {
         showToast(`Saved locally. Warning: ${syncResult.message || 'Check Apps Script deployment.'}`, 'warn');
       }
@@ -307,13 +316,28 @@ export default function App() {
     showToast('Coordinator password & profile updated in Google Sheet!');
   };
 
+  // Student: Lightweight refresh of exercises & exam mode from Google Sheet
+  const handleRefreshStudentWorkspace = async () => {
+    if (!settings.googleSheetsUrl) return;
+    const [exRes, cfg] = await Promise.all([
+      SheetService.fetchActiveExercisesDetailed(settings.googleSheetsUrl),
+      SheetService.fetchExamConfig(settings.googleSheetsUrl),
+    ]);
+    if (exRes.ok) {
+      setExercises(exRes.exercises);
+    } else if (exRes.error) {
+      showToast(`Could not refresh exercises: ${exRes.error}`, 'warn');
+    }
+    setExamConfig(cfg);
+  };
+
   // Faculty: Manually trigger re-sync from Google Sheets
   const handleRefreshFromSheets = async () => {
     if (settings.googleSheetsUrl) {
       showToast('Syncing exercises, submissions, evaluations, rubrics & ESE config from Google Sheet...');
-      const [fresh, freshFaculty, freshStudents, freshSubs, freshEvals, freshAudit, freshExamCfg, freshRubrics] =
+      const [exRes, freshFaculty, freshStudents, freshSubs, freshEvals, freshAudit, freshExamCfg, freshRubrics] =
         await Promise.all([
-          SheetService.fetchActiveExercises(settings.googleSheetsUrl),
+          SheetService.fetchActiveExercisesDetailed(settings.googleSheetsUrl),
           SheetService.fetchFaculty(settings.googleSheetsUrl),
           SheetService.fetchStudents(settings.googleSheetsUrl),
           SheetService.fetchSubmissions(settings.googleSheetsUrl),
@@ -322,7 +346,9 @@ export default function App() {
           SheetService.fetchExamConfig(settings.googleSheetsUrl),
           SheetService.fetchRubricTemplates(settings.googleSheetsUrl),
         ]);
-      setExercises(fresh);
+      if (exRes.ok) {
+        setExercises(exRes.exercises);
+      }
       setFaculty(freshFaculty);
       setStudents(freshStudents);
       if (freshSubs.length > 0) setSubmissions(freshSubs);
@@ -335,8 +361,9 @@ export default function App() {
         localStorage.setItem(LOGIN_AUDIT_STORAGE_KEY, JSON.stringify(freshAudit));
       } catch (e) {}
 
+      const syncedCount = exRes.ok ? exRes.exercises.length : exercises.length;
       showToast(
-        `Synced ${fresh.length} question(s), ${freshStudents.length} student(s), ${freshEvals.length} evaluation(s)!`
+        `Synced ${syncedCount} question(s), ${freshStudents.length} student(s), ${freshEvals.length} evaluation(s)!`
       );
     } else {
       showToast('Google Sheets URL is not configured.', 'warn');
@@ -727,6 +754,9 @@ export default function App() {
       showToast(`Logged in as Faculty Admin: ${enrichedUser.name}`);
     } else {
       setCurrentTab('student');
+      if (settings.googleSheetsUrl) {
+        void handleRefreshStudentWorkspace();
+      }
       showToast(`Logged in as Student: ${enrichedUser.name} (${enrichedUser.regNo})`);
     }
   };
@@ -852,6 +882,7 @@ export default function App() {
                 examConfig={examConfig}
                 onSubmitCode={handleSubmitCode}
                 onSubmitLabRecord={handleSubmitLabRecord}
+                onRefreshExercises={handleRefreshStudentWorkspace}
                 settings={settings}
               />
             )}

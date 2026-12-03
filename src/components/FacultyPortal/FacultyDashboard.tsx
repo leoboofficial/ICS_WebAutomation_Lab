@@ -104,6 +104,8 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
   const passedCount = submissions.filter((s) => s.status === 'ALL TEST CASES PASSED').length;
   const passRate = submissions.length > 0 ? Math.round((passedCount / submissions.length) * 100) : 0;
   const highRiskViolations = violations.filter((v) => v.severity === 'high').length;
+  const labExercisesCount = exercises.filter((e) => (e.assessmentType || 'LAB') !== 'ESE').length;
+  const eseExercisesCount = exercises.filter((e) => e.assessmentType === 'ESE').length;
 
   return (
     <div className="space-y-6">
@@ -268,7 +270,11 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
               <Calendar className="w-4 h-4 text-indigo-600" />
             </div>
             <div className="text-2xl font-black text-slate-900">{exercises.length}</div>
-            <div className="text-[10px] text-indigo-600 font-semibold mt-0.5">Manage & Schedule &rarr;</div>
+            <div className="text-[10px] text-indigo-600 font-semibold mt-0.5">
+              {eseExercisesCount > 0
+                ? `${labExercisesCount} Lab · ${eseExercisesCount} ESE`
+                : 'Manage & Schedule →'}
+            </div>
           </div>
 
           <div
@@ -301,7 +307,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
             </div>
             <div className="text-2xl font-black text-rose-600">{violations.length}</div>
             <div className="text-[10px] text-rose-600 font-semibold mt-0.5">
-              {highRiskViolations > 0 ? `${highRiskViolations} High Severity` : 'Review Incidents &rarr;'}
+              {highRiskViolations > 0 ? `${highRiskViolations} High Severity` : 'Review Incidents →'}
             </div>
           </div>
 
