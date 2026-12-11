@@ -159,7 +159,7 @@ export default function App() {
       enforceFullscreen: true,
       blockCopyPaste: true,
       trackTabSwitches: true,
-      useBuiltinRunner: false,
+      useBuiltinRunner: true,
     };
   });
 
