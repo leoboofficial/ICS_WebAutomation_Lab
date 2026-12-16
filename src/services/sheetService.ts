@@ -986,4 +986,32 @@ export class SheetService {
     });
     return { success: Boolean(res?.success) };
   }
+
+  static async fetchEseMappings(sheetUrl: string): Promise<Record<string, string[]>> {
+    if (!sheetUrl || !sheetUrl.startsWith('http')) return {};
+    try {
+      const url = `${sheetUrl}${sheetUrl.includes('?') ? '&' : '?'}action=getEseMappings&t=${Date.now()}`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        if (data && typeof data === 'object') return data;
+      }
+    } catch (e) {
+      console.warn('Failed to fetch ESE mappings:', e);
+    }
+    return {};
+  }
+
+  static async saveEseMapping(
+    sheetUrl: string,
+    regNo: string,
+    exerciseIds: string[],
+    updatedBy?: string
+  ): Promise<{ success: boolean; message?: string }> {
+    return SheetService.callAppsScriptAction(sheetUrl, 'saveEseMapping', {
+      regNo: regNo.trim().toUpperCase(),
+      exerciseIds,
+      updatedBy: updatedBy || 'Faculty Admin',
+    });
+  }
 }

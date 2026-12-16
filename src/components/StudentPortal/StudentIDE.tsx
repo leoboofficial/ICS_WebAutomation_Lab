@@ -57,9 +57,11 @@ interface StudentIDEProps {
   exercises: Exercise[];
   onSubmitCode: (submission: Submission, localViolations: Violation[]) => void;
   onRefreshExercises?: () => Promise<void> | void;
+  onExitExam?: () => void;
   visibilityMismatchHint?: string | null;
   settings: SystemSettings;
   preselectedExerciseId?: string | null;
+  isEseMode?: boolean;
 }
 
 interface CachedExerciseResults {
@@ -90,9 +92,11 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
   exercises,
   onSubmitCode,
   onRefreshExercises,
+  onExitExam,
   visibilityMismatchHint,
   settings,
   preselectedExerciseId,
+  isEseMode = false,
 }) => {
   const now = Date.now();
   const activeExercises = exercises.filter((ex) => {
@@ -210,6 +214,7 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
   const [selectedEx, setSelectedEx] = useState<Exercise | undefined>(initialEx);
 
   const [draftsByEx, setDraftsByEx] = useState<Record<string, string>>(() => {
+    if (isEseMode) return {};
     const map: Record<string, string> = {};
     exercises.forEach((ex) => {
       const stored = readStoredDraft(ex.id);
@@ -221,6 +226,7 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
   });
 
   const [savedTimeByEx, setSavedTimeByEx] = useState<Record<string, string>>(() => {
+    if (isEseMode) return {};
     const map: Record<string, string> = {};
     exercises.forEach((ex) => {
       const stored = readStoredDraft(ex.id);
@@ -235,6 +241,7 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
 
   const [code, setCode] = useState<string>(() => {
     if (!initialEx) return DEFAULT_STARTER_CODE;
+    if (isEseMode) return getStarterCode(initialEx);
     const stored = readStoredDraft(initialEx.id);
     return stored ? stored.code : getStarterCode(initialEx);
   });
@@ -366,7 +373,9 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
 
   const [localViolations, setLocalViolations] = useState<Violation[]>([]);
   const [recentViolationWarning, setRecentViolationWarning] = useState<string | null>(null);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
   const [showHints, setShowHints] = useState(true);
 
   const latestCodeRef = useRef(code);
@@ -469,7 +478,7 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
   };
 
   const syncCloudDrafts = async (forceOverwrite = false) => {
-    if (!hasCloudConfig) return;
+    if (!hasCloudConfig || isEseMode) return;
     setCloudSyncStatus('loading');
     const res = await SheetService.fetchStudentDrafts(
       settings.googleSheetsUrl,
@@ -571,52 +580,63 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
     }
   };
 
-  // Auto-load saved drafts from Google Sheet when student logs in or Sheet URL becomes ready
+  // Auto-load saved drafts from Google Sheet when student logs in or Sheet URL becomes ready (Regular Lab only)
   useEffect(() => {
-    if (!hasCloudConfig) return;
+    if (!hasCloudConfig || isEseMode) return;
     syncCloudDrafts(false);
-  }, [settings.googleSheetsUrl, studentDraftPrefix]);
+  }, [settings.googleSheetsUrl, studentDraftPrefix, isEseMode]);
 
-  // Hydrate drafts when exercises list changes and keep selectedEx valid
+  // Hydrate drafts (Lab only) when exercises list changes and keep selectedEx valid
   useEffect(() => {
-    if (exercises.length === 0) return;
+    if (exercises.length === 0) {
+      if (isEseMode && selectedEx) {
+        setSelectedEx(undefined);
+        setCode(DEFAULT_STARTER_CODE);
+      }
+      return;
+    }
 
-    setDraftsByEx((prev) => {
-      const next = { ...prev };
-      let changed = false;
-      exercises.forEach((ex) => {
-        if (next[ex.id] === undefined) {
-          const stored = readStoredDraft(ex.id);
-          if (stored) {
-            next[ex.id] = stored.code;
-            changed = true;
+    if (!isEseMode) {
+      setDraftsByEx((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        exercises.forEach((ex) => {
+          if (next[ex.id] === undefined) {
+            const stored = readStoredDraft(ex.id);
+            if (stored) {
+              next[ex.id] = stored.code;
+              changed = true;
+            }
           }
-        }
+        });
+        if (changed) draftsByExRef.current = next;
+        return changed ? next : prev;
       });
-      if (changed) draftsByExRef.current = next;
-      return changed ? next : prev;
-    });
 
-    setSavedTimeByEx((prev) => {
-      const next = { ...prev };
-      let changed = false;
-      exercises.forEach((ex) => {
-        if (!next[ex.id]) {
-          const stored = readStoredDraft(ex.id);
-          if (stored?.savedAt) {
-            next[ex.id] = stored.savedAt;
-            changed = true;
+      setSavedTimeByEx((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        exercises.forEach((ex) => {
+          if (!next[ex.id]) {
+            const stored = readStoredDraft(ex.id);
+            if (stored?.savedAt) {
+              next[ex.id] = stored.savedAt;
+              changed = true;
+            }
           }
-        }
+        });
+        return changed ? next : prev;
       });
-      return changed ? next : prev;
-    });
+    }
 
     if (selectedEx) {
       const fresh = exercises.find((e) => e.id === selectedEx.id);
       if (fresh) {
         if (fresh !== selectedEx) {
           setSelectedEx(fresh);
+          if (isEseMode && !editedSinceMountRef.current.has(fresh.id)) {
+            setCode(getStarterCode(fresh));
+          }
         }
       } else {
         const fallback = activeExercises[0] || exercises[0];
@@ -626,7 +646,7 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
       const fallback = activeExercises[0] || exercises[0];
       if (fallback) handleSelectExercise(fallback);
     }
-  }, [exercises]);
+  }, [exercises, isEseMode]);
 
   // Switch exercise when parent preselects one
   useEffect(() => {
@@ -638,9 +658,9 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
     }
   }, [preselectedExerciseId, exercises]);
 
-  // Debounced local auto-save + background Google Sheet cloud sync
+  // Debounced local auto-save + background Google Sheet cloud sync (Regular Lab only)
   useEffect(() => {
-    if (!selectedEx) return;
+    if (!selectedEx || isEseMode) return;
     const exId = selectedEx.id;
     const starter = getStarterCode(selectedEx);
     const hasExistingDraft = Boolean(
@@ -669,9 +689,10 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
       clearTimeout(localTimer);
       if (cloudTimer) clearTimeout(cloudTimer);
     };
-  }, [code, selectedEx?.id, hasCloudConfig]);
+  }, [code, selectedEx?.id, hasCloudConfig, isEseMode]);
 
   useEffect(() => {
+    if (isEseMode) return;
     const flushCurrentDraft = (useKeepalive = false) => {
       const cur = selectedExRef.current;
       if (!cur) return;
@@ -704,7 +725,7 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
       window.removeEventListener('beforeunload', handlePageHide);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [studentDraftPrefix, hasCloudConfig]);
+  }, [studentDraftPrefix, hasCloudConfig, isEseMode]);
 
   // Helper to switch between programs cleanly without losing unsaved code or results
   const handleSelectExercise = (targetEx: Exercise) => {
@@ -712,30 +733,44 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
     if (current && current.id !== targetEx.id) {
       const currentCode = latestCodeRef.current;
       const starter = getStarterCode(current);
-      const hadDraft = Boolean(
-        savedTimeRef.current[current.id] ||
-          cloudSavedTimeRef.current[current.id] ||
-          readStoredDraft(current.id)
-      );
-
-      if (currentCode !== starter || hadDraft) {
-        setDraftsByEx((prev) => {
-          const updated = { ...prev, [current.id]: currentCode };
-          draftsByExRef.current = updated;
-          return updated;
-        });
-        const { savedAt, persisted } = writeStoredDraft(current.id, currentCode);
-        if (persisted) {
-          setSavedTimeByEx((prev) => ({ ...prev, [current.id]: savedAt }));
+      if (isEseMode) {
+        if (editedSinceMountRef.current.has(current.id)) {
+          setDraftsByEx((prev) => {
+            const updated = { ...prev, [current.id]: currentCode };
+            draftsByExRef.current = updated;
+            return updated;
+          });
         }
-        if (hasCloudConfig) {
-          void saveDraftToCloud(current.id, currentCode);
+      } else {
+        const hadDraft = Boolean(
+          savedTimeRef.current[current.id] ||
+            cloudSavedTimeRef.current[current.id] ||
+            readStoredDraft(current.id)
+        );
+
+        if (currentCode !== starter || hadDraft) {
+          setDraftsByEx((prev) => {
+            const updated = { ...prev, [current.id]: currentCode };
+            draftsByExRef.current = updated;
+            return updated;
+          });
+          const { savedAt, persisted } = writeStoredDraft(current.id, currentCode);
+          if (persisted) {
+            setSavedTimeByEx((prev) => ({ ...prev, [current.id]: savedAt }));
+          }
+          if (hasCloudConfig) {
+            void saveDraftToCloud(current.id, currentCode);
+          }
         }
       }
     }
 
-    const stored = readStoredDraft(targetEx.id);
-    const nextCode = draftsByExRef.current[targetEx.id] ?? stored?.code ?? getStarterCode(targetEx);
+    const stored = isEseMode ? null : readStoredDraft(targetEx.id);
+    const nextCode = isEseMode
+      ? (editedSinceMountRef.current.has(targetEx.id) && draftsByExRef.current[targetEx.id] !== undefined
+          ? draftsByExRef.current[targetEx.id]
+          : getStarterCode(targetEx))
+      : (draftsByExRef.current[targetEx.id] ?? stored?.code ?? getStarterCode(targetEx));
     const cachedResults = resultsByEx[targetEx.id];
 
     setSelectedEx(targetEx);
@@ -762,7 +797,7 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
   };
 
   const handleManualSaveDraft = async () => {
-    if (!selectedEx) return;
+    if (!selectedEx || isEseMode) return;
     const exId = selectedEx.id;
     const currentCode = latestCodeRef.current;
     const { savedAt, persisted } = writeStoredDraft(exId, currentCode);
@@ -802,6 +837,45 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
     }
   };
 
+  const isExamPassed = Boolean(
+    isEseMode &&
+      (officialStatus === 'ALL TEST CASES PASSED' ||
+        publicTestResult?.passed ||
+        privateTestResult?.passed)
+  );
+
+  const lockEseKeyboard = () => {
+    try {
+      const kb = (navigator as any).keyboard;
+      if (kb && typeof kb.lock === 'function') {
+        kb.lock(['Escape']).catch(() => {});
+      }
+    } catch {
+      // Keyboard Lock API unsupported
+    }
+  };
+
+  const unlockEseKeyboard = () => {
+    try {
+      const kb = (navigator as any).keyboard;
+      if (kb && typeof kb.unlock === 'function') {
+        kb.unlock();
+      }
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleFinishAndExitExam = () => {
+    unlockEseKeyboard();
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+    if (onExitExam) {
+      onExitExam();
+    }
+  };
+
   useEffect(() => {
     const recordViolation = (type: Violation['type'], details: string, severity: 'low' | 'medium' | 'high' = 'medium') => {
       const newVio: Violation = {
@@ -829,19 +903,143 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
     const handleFullscreenChange = () => {
       const active = Boolean(document.fullscreenElement);
       setIsFullscreen(active);
-      if (!active && settings.enforceFullscreen) {
+      if (active && isEseMode) {
+        lockEseKeyboard();
+      }
+      if (!active && settings.enforceFullscreen && !(isEseMode && isExamPassed)) {
         recordViolation('FULLSCREEN_EXIT', 'Exited mandatory exam fullscreen mode', 'medium');
       }
     };
 
     document.addEventListener('fullscreenchange', handleFullscreenChange);
+
+    if (!isEseMode) {
+      return () => {
+        document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      };
+    }
+
+    if (settings.enforceFullscreen) {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+      lockEseKeyboard();
+    }
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const keyLower = (e.key || '').toLowerCase();
+      const ctrlOrMeta = e.ctrlKey || e.metaKey;
+
+      // Block Esc key
+      if (e.key === 'Escape' || e.keyCode === 27) {
+        e.preventDefault();
+        e.stopPropagation();
+        return false;
+      }
+
+      // Block Alt+Tab / Alt shortcuts
+      if (e.altKey || e.key === 'Alt') {
+        e.preventDefault();
+        e.stopPropagation();
+        recordViolation('TAB_SWITCH', 'Blocked Alt / Alt+Tab shortcut in ESE mode', 'high');
+        return false;
+      }
+
+      // Block DevTools (F12, Ctrl+Shift+I/J/C/K, Ctrl+U)
+      if (
+        e.key === 'F12' ||
+        e.keyCode === 123 ||
+        (ctrlOrMeta && e.shiftKey && (keyLower === 'i' || keyLower === 'j' || keyLower === 'c' || keyLower === 'k')) ||
+        (ctrlOrMeta && keyLower === 'u')
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        recordViolation('DEVTOOLS_ATTEMPT', 'Blocked DevTools / Inspect shortcut in ESE mode', 'high');
+        return false;
+      }
+
+      // Block Print, New Tab/Window, Close, Refresh, F5, F11
+      if (
+        e.key === 'F5' ||
+        e.key === 'F11' ||
+        (ctrlOrMeta && (keyLower === 'p' || keyLower === 't' || keyLower === 'n' || keyLower === 'w' || keyLower === 'r'))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        recordViolation('DEVTOOLS_ATTEMPT', `Blocked restricted shortcut (${e.key}) in ESE mode`, 'high');
+        return false;
+      }
+
+      // Block Copy / Cut / Paste keyboard shortcuts
+      if (ctrlOrMeta && (keyLower === 'c' || keyLower === 'v' || keyLower === 'x')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (keyLower === 'v') {
+          recordViolation('PASTE', 'Blocked paste keyboard shortcut in ESE mode', 'high');
+        } else {
+          recordViolation('COPY', `Blocked ${keyLower === 'c' ? 'copy' : 'cut'} shortcut in ESE mode`, 'high');
+        }
+        return false;
+      }
+    };
+
+    const handleContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    const handleClipboardBlock = (e: ClipboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.type === 'paste') {
+        recordViolation('PASTE', 'Clipboard paste blocked during ESE exam mode', 'high');
+      } else {
+        recordViolation('COPY', `Clipboard ${e.type} blocked during ESE exam mode`, 'high');
+      }
+    };
+
+    const handleBeforePrint = (e: Event) => {
+      e.preventDefault();
+    };
+
+    const handleVisibilityOrBlur = () => {
+      if (isExamPassed) return;
+      if (document.visibilityState === 'hidden') {
+        recordViolation('TAB_SWITCH', 'Browser tab switched or minimized during ESE exam', 'high');
+      }
+    };
+
+    const handleWindowBlur = () => {
+      if (isExamPassed) return;
+      recordViolation('TAB_SWITCH', 'Exam window lost focus during ESE exam', 'high');
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    document.addEventListener('keydown', handleKeyDown, true);
+    document.addEventListener('contextmenu', handleContextMenu, true);
+    document.addEventListener('copy', handleClipboardBlock, true);
+    document.addEventListener('cut', handleClipboardBlock, true);
+    document.addEventListener('paste', handleClipboardBlock, true);
+    window.addEventListener('beforeprint', handleBeforePrint, true);
+    document.addEventListener('visibilitychange', handleVisibilityOrBlur);
+    window.addEventListener('blur', handleWindowBlur);
+
     return () => {
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      document.removeEventListener('keydown', handleKeyDown, true);
+      document.removeEventListener('contextmenu', handleContextMenu, true);
+      document.removeEventListener('copy', handleClipboardBlock, true);
+      document.removeEventListener('cut', handleClipboardBlock, true);
+      document.removeEventListener('paste', handleClipboardBlock, true);
+      window.removeEventListener('beforeprint', handleBeforePrint, true);
+      document.removeEventListener('visibilitychange', handleVisibilityOrBlur);
+      window.removeEventListener('blur', handleWindowBlur);
     };
-  }, [selectedEx, currentUser, settings]);
+  }, [selectedEx, currentUser, settings, isEseMode, isExamPassed]);
 
   const handleCodePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    if (settings.blockCopyPaste) {
+    if (settings.blockCopyPaste || isEseMode) {
       e.preventDefault();
       const pastedData = e.clipboardData.getData('text');
       const snippet = pastedData.slice(0, 30).replace(/\n/g, ' ');
@@ -868,7 +1066,10 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen().catch(() => {});
-    } else {
+      if (isEseMode) {
+        lockEseKeyboard();
+      }
+    } else if (!isEseMode || isExamPassed) {
       if (document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
       }
@@ -876,7 +1077,7 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
   };
 
   const handleRunPublic = async () => {
-    if (selectedEx) {
+    if (selectedEx && !isEseMode) {
       const { savedAt, persisted } = writeStoredDraft(selectedEx.id, code);
       if (persisted) {
         setDraftSaveError(null);
@@ -943,10 +1144,12 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
   const handleSubmitCode = async () => {
     if (!selectedEx) return;
 
-    const { savedAt, persisted } = writeStoredDraft(selectedEx.id, code);
-    if (persisted) {
-      setDraftSaveError(null);
-      setSavedTimeByEx((prev) => ({ ...prev, [selectedEx.id]: savedAt }));
+    if (!isEseMode) {
+      const { savedAt, persisted } = writeStoredDraft(selectedEx.id, code);
+      if (persisted) {
+        setDraftSaveError(null);
+        setSavedTimeByEx((prev) => ({ ...prev, [selectedEx.id]: savedAt }));
+      }
     }
 
     setIsSubmitting(true);
@@ -1050,10 +1253,12 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
     setConfirmReset(false);
     if (selectedEx) {
       const exId = selectedEx.id;
-      removeStoredDraft(exId);
+      if (!isEseMode) {
+        removeStoredDraft(exId);
+      }
       editedSinceMountRef.current.delete(exId);
       delete cloudSyncedSignatureRef.current[exId];
-      if (hasCloudConfig) {
+      if (!isEseMode && hasCloudConfig) {
         void SheetService.deleteDraft(
           settings.googleSheetsUrl,
           exId,
@@ -1140,17 +1345,42 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
             <span>Violations Logged: {localViolations.length}</span>
           </div>
 
-          <button
-            onClick={toggleFullscreen}
-            className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition border ${
-              isFullscreen
-                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
-            }`}
-          >
-            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-            <span>{isFullscreen ? 'Exit Fullscreen' : 'Lock Fullscreen Exam'}</span>
-          </button>
+          {!isEseMode && (
+            <button
+              onClick={toggleFullscreen}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition border ${
+                isFullscreen
+                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+              }`}
+            >
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span>{isFullscreen ? 'Exit Fullscreen' : 'Lock Fullscreen Exam'}</span>
+            </button>
+          )}
+
+          {isEseMode && !isFullscreen && !isExamPassed && (
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition shadow-xs"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+              <span>Enter Fullscreen Exam</span>
+            </button>
+          )}
+
+          {isExamPassed && (
+            <button
+              type="button"
+              onClick={handleFinishAndExitExam}
+              className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 transition shadow-sm animate-pulse"
+              title="Test cases passed! Click here to finish and exit the exam."
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Finish &amp; Exit Exam</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1174,7 +1404,7 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
                 <FileCode className="w-4 h-4 text-indigo-600" />
-                Scheduled Questions ({exercises.length})
+                {isEseMode ? `Assigned ESE Questions (${exercises.length})` : `Scheduled Questions (${exercises.length})`}
               </h3>
               {hasCloudConfig ? (
                 <button
@@ -1184,18 +1414,20 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
                       if (onRefreshExercises) {
                         await onRefreshExercises();
                       }
-                      await syncCloudDrafts(true);
+                      if (!isEseMode) {
+                        await syncCloudDrafts(true);
+                      }
                     })();
                   }}
                   disabled={cloudSyncStatus === 'loading'}
                   className="text-[10px] font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 transition disabled:opacity-50"
-                  title="Reload scheduled questions and your saved drafts from Google Sheet"
+                  title={isEseMode ? 'Reload assigned ESE questions from Google Sheet' : 'Reload scheduled questions and your saved drafts from Google Sheet'}
                 >
                   <RefreshCw className={`w-3 h-3 ${cloudSyncStatus === 'loading' ? 'animate-spin' : ''}`} />
                   <span>{cloudSyncStatus === 'loading' ? 'Syncing...' : 'Sync Sheet'}</span>
                 </button>
               ) : (
-                <span className="text-[10px] text-slate-400">Local drafts</span>
+                !isEseMode && <span className="text-[10px] text-slate-400">Local drafts</span>
               )}
             </div>
             <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
@@ -1212,7 +1444,9 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
                           if (onRefreshExercises) {
                             await onRefreshExercises();
                           }
-                          await syncCloudDrafts(true);
+                          if (!isEseMode) {
+                            await syncCloudDrafts(true);
+                          }
                         })();
                       }}
                       className="px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-semibold inline-flex items-center gap-1.5 transition"
@@ -1226,8 +1460,8 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
                 exercises.map((ex, idx) => {
                   const isSelected = selectedEx?.id === ex.id;
                   const exResult = resultsByEx[ex.id];
-                  const hasCloudDraft = Boolean(cloudSavedTimeByEx[ex.id]);
-                  const hasDraft = Boolean(hasCloudDraft || savedTimeByEx[ex.id] || draftsByEx[ex.id]);
+                  const hasCloudDraft = !isEseMode && Boolean(cloudSavedTimeByEx[ex.id]);
+                  const hasDraft = !isEseMode && Boolean(hasCloudDraft || savedTimeByEx[ex.id] || draftsByEx[ex.id]);
                   const isPassed = exResult?.officialStatus === 'ALL TEST CASES PASSED' || exResult?.publicTestResult?.passed;
                   return (
                     <button
@@ -1370,8 +1604,8 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
         {/* Right Column: Code Editor & Console */}
         <div className="lg:col-span-8 space-y-4">
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs flex flex-col">
-            {/* Program Toggle & Switcher Bar */}
-            {exercises.length > 0 && (
+            {/* Program Toggle & Switcher Bar (Regular Lab mode only) */}
+            {!isEseMode && exercises.length > 0 && (
               <div className="bg-slate-100/80 px-4 py-2 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider shrink-0">
@@ -1446,28 +1680,32 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
                 >
                   Quality: {analysisResult.qualityScore}/100 ({analysisResult.issues.length} issues)
                 </button>
-                {draftSaveError ? (
-                  <span className="text-[10px] text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-md font-medium">
-                    {draftSaveError}
-                  </span>
-                ) : cloudSyncNotice ? (
-                  <span
-                    className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md font-medium flex items-center gap-1"
-                    title={cloudSyncNotice}
-                  >
-                    <CloudOff className="w-3 h-3 shrink-0" />
-                    <span className="truncate max-w-52">{cloudSyncNotice}</span>
-                  </span>
-                ) : currentCloudSavedTime ? (
-                  <span className="text-[10px] text-sky-800 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md font-medium flex items-center gap-1">
-                    <Cloud className="w-3 h-3 text-sky-600" />
-                    <span>Sheet Saved {currentCloudSavedTime}</span>
-                  </span>
-                ) : currentSavedTime ? (
-                  <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-medium">
-                    Local Saved {currentSavedTime}
-                  </span>
-                ) : null}
+                {!isEseMode && (
+                  <>
+                    {draftSaveError ? (
+                      <span className="text-[10px] text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-md font-medium">
+                        {draftSaveError}
+                      </span>
+                    ) : cloudSyncNotice ? (
+                      <span
+                        className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md font-medium flex items-center gap-1"
+                        title={cloudSyncNotice}
+                      >
+                        <CloudOff className="w-3 h-3 shrink-0" />
+                        <span className="truncate max-w-52">{cloudSyncNotice}</span>
+                      </span>
+                    ) : currentCloudSavedTime ? (
+                      <span className="text-[10px] text-sky-800 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md font-medium flex items-center gap-1">
+                        <Cloud className="w-3 h-3 text-sky-600" />
+                        <span>Sheet Saved {currentCloudSavedTime}</span>
+                      </span>
+                    ) : currentSavedTime ? (
+                      <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-medium">
+                        Local Saved {currentSavedTime}
+                      </span>
+                    ) : null}
+                  </>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -1490,40 +1728,42 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>Analyze</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void handleManualSaveDraft()}
-                  disabled={!selectedEx || isSavingDraft}
-                  className={`px-2.5 py-1 text-xs rounded-lg font-semibold transition border flex items-center gap-1 disabled:opacity-60 ${
-                    justSaved !== 'none'
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                  }`}
-                  title={
-                    hasCloudConfig
-                      ? 'Save current code to Google Sheet so you can resume from any computer'
-                      : 'Save current code draft locally'
-                  }
-                >
-                  {isSavingDraft ? (
-                    <RefreshCw className="w-3.5 h-3.5 text-indigo-600 animate-spin" />
-                  ) : justSaved !== 'none' ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  ) : hasCloudConfig ? (
-                    <Cloud className="w-3.5 h-3.5 text-sky-600" />
-                  ) : (
-                    <Save className="w-3.5 h-3.5 text-indigo-600" />
-                  )}
-                  <span>
-                    {isSavingDraft
-                      ? 'Saving...'
-                      : justSaved === 'cloud'
-                      ? 'Saved to Sheet!'
-                      : justSaved === 'local'
-                      ? 'Saved Locally'
-                      : 'Save Draft'}
-                  </span>
-                </button>
+                {!isEseMode && (
+                  <button
+                    type="button"
+                    onClick={() => void handleManualSaveDraft()}
+                    disabled={!selectedEx || isSavingDraft}
+                    className={`px-2.5 py-1 text-xs rounded-lg font-semibold transition border flex items-center gap-1 disabled:opacity-60 ${
+                      justSaved !== 'none'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                    title={
+                      hasCloudConfig
+                        ? 'Save current code to Google Sheet so you can resume from any computer'
+                        : 'Save current code draft locally'
+                    }
+                  >
+                    {isSavingDraft ? (
+                      <RefreshCw className="w-3.5 h-3.5 text-indigo-600 animate-spin" />
+                    ) : justSaved !== 'none' ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : hasCloudConfig ? (
+                      <Cloud className="w-3.5 h-3.5 text-sky-600" />
+                    ) : (
+                      <Save className="w-3.5 h-3.5 text-indigo-600" />
+                    )}
+                    <span>
+                      {isSavingDraft
+                        ? 'Saving...'
+                        : justSaved === 'cloud'
+                        ? 'Saved to Sheet!'
+                        : justSaved === 'local'
+                        ? 'Saved Locally'
+                        : 'Save Draft'}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setUseCustomInput(!useCustomInput)}
@@ -1679,6 +1919,22 @@ export const StudentIDE: React.FC<StudentIDEProps> = ({
             {/* Tab 1: Test Cases */}
             {activeConsoleTab === 'tests' && (
               <div className="p-4 space-y-3">
+                {isExamPassed && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs font-bold text-emerald-900">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>Test case(s) passed! Review your output below and click Finish &amp; Exit Exam to close the exam.</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleFinishAndExitExam}
+                      className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 transition shadow-xs"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Finish &amp; Exit Exam</span>
+                    </button>
+                  </div>
+                )}
                 {!publicTestResult && !privateTestResult ? (
                   <div className="text-center py-6 text-slate-400 text-xs">
                     Click <strong className="text-slate-700">"Run Public Tests"</strong> to test sample cases, or <strong className="text-slate-700">"Submit Code"</strong> to evaluate all test cases.

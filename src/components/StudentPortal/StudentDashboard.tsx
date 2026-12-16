@@ -21,9 +21,11 @@ interface StudentDashboardProps {
   violations?: Violation[];
   evaluations?: StudentLabRecordSubmission[];
   examConfig?: ExamModeConfig;
+  eseMappings?: Record<string, string[]>;
   onSubmitCode: (submission: Submission, localViolations: Violation[]) => void;
   onSubmitLabRecord?: (record: StudentLabRecordSubmission) => void;
   onRefreshExercises?: () => Promise<void> | void;
+  onExitExam?: () => void;
   settings: SystemSettings;
 }
 
@@ -34,9 +36,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   violations = [],
   evaluations = [],
   examConfig,
+  eseMappings = {},
   onSubmitCode,
   onSubmitLabRecord,
   onRefreshExercises,
+  onExitExam,
   settings,
 }) => {
   const [selectedExerciseId] = useState<string | null>(null);
@@ -44,21 +48,36 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   const isEseMode = Boolean(examConfig?.eseEnabled);
 
-  // When ESE Mode is ON, students see ONLY ESE Practical questions; otherwise only LAB exercises
+  const assignedEseIds = useMemo(() => {
+    const reg = (currentUser.regNo || '').trim().toUpperCase();
+    if (!reg || !eseMappings) return [];
+    if (Array.isArray(eseMappings[reg])) return eseMappings[reg];
+    const matchedKey = Object.keys(eseMappings).find((k) => k.trim().toUpperCase() === reg);
+    return matchedKey && Array.isArray(eseMappings[matchedKey]) ? eseMappings[matchedKey] : [];
+  }, [currentUser.regNo, eseMappings]);
+
+  // When ESE Mode is ON, students see ONLY exercises explicitly mapped to their RegNo by faculty
   const visibleExercises = useMemo(() => {
     return exercises.filter((ex) => {
-      const exType = ex.assessmentType === 'ESE' ? 'ESE' : 'LAB';
-      return isEseMode ? exType === 'ESE' : exType === 'LAB';
+      if (isEseMode) {
+        return assignedEseIds.includes(ex.id);
+      }
+      const exType = (ex.assessmentType || 'LAB').trim().toUpperCase();
+      return exType === 'LAB';
     });
-  }, [exercises, isEseMode]);
+  }, [exercises, isEseMode, assignedEseIds]);
 
   const visibilityMismatchHint = useMemo(() => {
     if (visibleExercises.length > 0 || exercises.length === 0) return null;
     if (!isEseMode) {
       return `${exercises.length} ESE Practical question(s) exist in the Sheet, while Regular Lab Mode is active. Ask your faculty to mark them as LAB or enable ESE Exam Mode.`;
     }
-    return `${exercises.length} regular Lab exercise(s) exist, while ESE Exam Mode is active with 0 ESE questions.`;
-  }, [exercises.length, visibleExercises.length, isEseMode]);
+    const reg = (currentUser.regNo || '').trim().toUpperCase();
+    if (assignedEseIds.length === 0) {
+      return `ESE Exam Mode is active. No exercises have been mapped to your Registration Number (${reg || 'Unassigned'}) yet by faculty.`;
+    }
+    return `No matching ESE exercises found for your assigned IDs.`;
+  }, [exercises.length, visibleExercises.length, isEseMode, assignedEseIds.length, currentUser.regNo]);
 
   const visibleExerciseIds = useMemo(
     () => new Set(visibleExercises.map((e) => e.id)),
@@ -230,14 +249,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       {/* Main IDE Workspace (Same familiar IDE for both Lab & ESE) */}
       <div>
         <StudentIDE
-          key={(currentUser.regNo || currentUser.email || 'guest').trim().toLowerCase()}
+          key={`${(currentUser.regNo || currentUser.email || 'guest').trim().toLowerCase()}_${isEseMode ? 'ese' : 'lab'}`}
           currentUser={currentUser}
           exercises={visibleExercises}
           onSubmitCode={onSubmitCode}
           onRefreshExercises={onRefreshExercises}
+          onExitExam={onExitExam}
           visibilityMismatchHint={visibilityMismatchHint}
           settings={settings}
           preselectedExerciseId={selectedExerciseId}
+          isEseMode={isEseMode}
         />
       </div>
 

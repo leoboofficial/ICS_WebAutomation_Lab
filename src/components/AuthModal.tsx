@@ -26,6 +26,7 @@ interface AuthModalProps {
   googleSheetsUrl?: string;
   portalRole?: 'faculty' | 'student';
   inline?: boolean;
+  isEseMode?: boolean;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -36,6 +37,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   googleSheetsUrl,
   portalRole,
   inline = false,
+  isEseMode = false,
 }) => {
   const isFacultyPortal = portalRole === 'faculty' || (!portalRole && currentUser.role === 'FACULTY');
 
@@ -57,6 +59,38 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   }, [isOpen, inline, currentUser, isFacultyPortal]);
 
   if (!isOpen && !inline) return null;
+
+  const enterEseFullscreen = () => {
+    try {
+      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+      const kb = (navigator as any).keyboard;
+      if (kb && typeof kb.lock === 'function') {
+        kb.lock(['Escape']).catch(() => {});
+      }
+    } catch {
+      // Ignore if fullscreen or Keyboard Lock API is unsupported
+    }
+  };
+
+  const exitEseFullscreen = () => {
+    try {
+      const kb = (navigator as any).keyboard;
+      if (kb && typeof kb.unlock === 'function') {
+        kb.unlock();
+      }
+    } catch {
+      // Ignore
+    }
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    } catch {
+      // Ignore
+    }
+  };
 
   const handleVerifyWithSheet = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,6 +118,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         'Google Apps Script URL (VITE_APPS_SCRIPT_URL) is not configured. Configure it in .env or GitHub Actions Variables.'
       );
       return;
+    }
+
+    // Trigger Full-Screen synchronously on user Sign In gesture in ESE Mode
+    if (!isFacultyPortal && isEseMode) {
+      enterEseFullscreen();
     }
 
     setIsVerifying(true);
@@ -146,6 +185,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         return;
       }
 
+      if (!isFacultyPortal && isEseMode) {
+        exitEseFullscreen();
+      }
       setErrorMsg(
         result?.error ||
           (isFacultyPortal
@@ -153,6 +195,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             : `Access Denied: "${cleanEmail}" and "${cleanRegNo}" did not match any record in the Students Google Sheet tab.`)
       );
     } catch (err: any) {
+      if (!isFacultyPortal && isEseMode) {
+        exitEseFullscreen();
+      }
       setErrorMsg(err.message || 'Error occurred while verifying with Google Sheets.');
     } finally {
       setIsVerifying(false);

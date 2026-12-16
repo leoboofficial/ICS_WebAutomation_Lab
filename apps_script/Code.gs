@@ -98,6 +98,9 @@ function doPost(e) {
     if (action === 'saveRubricTemplates') {
       return jsonResponse(saveRubricTemplates(payload));
     }
+    if (action === 'saveEseMapping') {
+      return jsonResponse(saveEseMapping(payload));
+    }
     if (action === 'addStudent') {
       return jsonResponse(addStudent(payload));
     }
@@ -187,6 +190,9 @@ function handleApiGet(e) {
   }
   if (action === 'getRubricTemplates') {
     return jsonResponse(getRubricTemplates());
+  }
+  if (action === 'getEseMappings') {
+    return jsonResponse(getEseMappings());
   }
   if (action === 'saveExamConfig') {
     let payload = {};
@@ -1762,8 +1768,67 @@ function setupAllSheets() {
   ensureExamConfig();
   ensureRubricTemplates();
   ensureStudentDraftsSheet();
+  ensureEseMappingsSheet();
 
-  return { success: true, message: 'All 11 Google Sheet tabs initialized cleanly (including StudentDrafts for cross-device code sync, ExamConfig & RubricTemplates).' };
+  return { success: true, message: 'All Google Sheet tabs initialized cleanly (including StudentDrafts, ExamConfig, RubricTemplates & ESEMappings).' };
+}
+
+// ==============================================================================
+// ESE STUDENT-EXERCISE MAPPINGS (ESEMappings TAB)
+// ==============================================================================
+function ensureEseMappingsSheet() {
+  const sheet = getSheet('ESEMappings');
+  const headers = ['RegNo', 'AssignedExerciseIds', 'UpdatedAt', 'UpdatedBy'];
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+  }
+  return sheet;
+}
+
+function getEseMappings() {
+  const sheet = ensureEseMappingsSheet();
+  const rows = sheet.getDataRange().getValues();
+  const mappings = {};
+  for (let i = 1; i < rows.length; i++) {
+    const regNo = String(rows[i][0] || '').trim().toUpperCase();
+    const exIdsStr = String(rows[i][1] || '').trim();
+    if (!regNo) continue;
+    const exIds = exIdsStr ? exIdsStr.split(',').map(function(s) { return s.trim(); }).filter(Boolean) : [];
+    mappings[regNo] = exIds;
+  }
+  return mappings;
+}
+
+function saveEseMapping(payload) {
+  if (!payload) return { success: false, error: 'No ESE mapping payload provided.' };
+  const regNo = String(payload.regNo || '').trim().toUpperCase();
+  const exerciseIds = Array.isArray(payload.exerciseIds) ? payload.exerciseIds : (payload.exerciseId ? [payload.exerciseId] : []);
+  if (!regNo) return { success: false, error: 'RegNo is required for ESE mapping.' };
+
+  const sheet = ensureEseMappingsSheet();
+  const rows = sheet.getDataRange().getValues();
+  let existingIndex = -1;
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim().toUpperCase() === regNo) {
+      existingIndex = i + 1;
+      break;
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const rowValues = [regNo, exerciseIds.join(', '), nowIso, payload.updatedBy || 'Faculty Admin'];
+
+  if (existingIndex > 0) {
+    const range = sheet.getRange(existingIndex, 1, 1, rowValues.length);
+    range.setNumberFormat('@');
+    range.setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+    sheet.getRange(sheet.getLastRow(), 1, 1, rowValues.length).setNumberFormat('@');
+  }
+
+  return { success: true, message: 'ESE mapping saved for ' + regNo + '!' };
 }
 
 // ==============================================================================

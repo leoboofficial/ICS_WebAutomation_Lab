@@ -138,6 +138,7 @@ export default function App() {
     eseTitle: 'End Semester Practical Examination',
   });
   const [rubricConfig, setRubricConfig] = useState<DynamicRubricConfig>(DEFAULT_RUBRIC_CONFIG);
+  const [eseMappings, setEseMappings] = useState<Record<string, string[]>>({});
 
   // System Settings read exclusively from environment variables (.env / GitHub Actions Variables)
   const [settings] = useState<SystemSettings>(() => {
@@ -180,11 +181,12 @@ export default function App() {
       }
       setExamConfig(cfg);
 
-      // Wave 2: student/faculty rosters & submissions
-      const [fetchedFaculty, fetchedStudents, fetchedSubs] = await Promise.all([
+      // Wave 2: student/faculty rosters, submissions & ese mappings
+      const [fetchedFaculty, fetchedStudents, fetchedSubs, fetchedMappings] = await Promise.all([
         SheetService.fetchFaculty(sheetUrl),
         SheetService.fetchStudents(sheetUrl),
         SheetService.fetchSubmissions(sheetUrl),
+        SheetService.fetchEseMappings(sheetUrl),
       ]);
       if (cancelled) return;
       setFaculty(fetchedFaculty);
@@ -192,6 +194,7 @@ export default function App() {
       if (fetchedSubs.length > 0) {
         setSubmissions(fetchedSubs);
       }
+      setEseMappings(fetchedMappings);
 
       // Wave 3: evaluations, login audit & rubrics
       const [fetchedEvals, fetchedAudit, fetchedRubrics] = await Promise.all([
@@ -214,6 +217,26 @@ export default function App() {
       cancelled = true;
     };
   }, [settings.googleSheetsUrl]);
+
+  const handleSaveEseMapping = async (regNo: string, exerciseIds: string[]) => {
+    const cleanReg = regNo.trim().toUpperCase();
+    setEseMappings((prev) => ({ ...prev, [cleanReg]: exerciseIds }));
+    if (settings.googleSheetsUrl) {
+      const res = await SheetService.saveEseMapping(
+        settings.googleSheetsUrl,
+        cleanReg,
+        exerciseIds,
+        currentUser.name
+      );
+      if (res.success) {
+        showToast(res.message || `ESE mapping saved for ${cleanReg}!`);
+      } else {
+        showToast('Saved locally. Check Apps Script deployment.', 'warn');
+      }
+    } else {
+      showToast(`ESE mapping saved locally for ${cleanReg}.`);
+    }
+  };
 
   // Modals
   const [isAuthOpen, setIsAuthOpen] = useState(false);
@@ -359,12 +382,13 @@ export default function App() {
     showToast('Coordinator password & profile updated in Google Sheet!');
   };
 
-  // Student: Lightweight refresh of exercises & exam mode from Google Sheet
+  // Student: Lightweight refresh of exercises, exam mode & ESE mappings from Google Sheet
   const handleRefreshStudentWorkspace = async () => {
     if (!settings.googleSheetsUrl) return;
-    const [exRes, cfg] = await Promise.all([
+    const [exRes, cfg, fetchedMappings] = await Promise.all([
       SheetService.fetchActiveExercisesDetailed(settings.googleSheetsUrl),
       SheetService.fetchExamConfig(settings.googleSheetsUrl),
+      SheetService.fetchEseMappings(settings.googleSheetsUrl),
     ]);
     if (exRes.ok) {
       setExercises(exRes.exercises);
@@ -372,13 +396,14 @@ export default function App() {
       showToast(`Could not refresh exercises: ${exRes.error}`, 'warn');
     }
     setExamConfig(cfg);
+    setEseMappings(fetchedMappings);
   };
 
   // Faculty: Manually trigger re-sync from Google Sheets
   const handleRefreshFromSheets = async () => {
     if (settings.googleSheetsUrl) {
-      showToast('Syncing exercises, submissions, evaluations, rubrics & ESE config from Google Sheet...');
-      const [exRes, freshFaculty, freshStudents, freshSubs, freshEvals, freshAudit, freshExamCfg, freshRubrics] =
+      showToast('Syncing exercises, submissions, evaluations, rubrics, ESE config & mappings from Google Sheet...');
+      const [exRes, freshFaculty, freshStudents, freshSubs, freshEvals, freshAudit, freshExamCfg, freshRubrics, freshMappings] =
         await Promise.all([
           SheetService.fetchActiveExercisesDetailed(settings.googleSheetsUrl),
           SheetService.fetchFaculty(settings.googleSheetsUrl),
@@ -388,6 +413,7 @@ export default function App() {
           SheetService.fetchLoginAudit(settings.googleSheetsUrl),
           SheetService.fetchExamConfig(settings.googleSheetsUrl),
           SheetService.fetchRubricTemplates(settings.googleSheetsUrl),
+          SheetService.fetchEseMappings(settings.googleSheetsUrl),
         ]);
       if (exRes.ok) {
         setExercises(exRes.exercises);
@@ -399,6 +425,7 @@ export default function App() {
       setLoginAudit(freshAudit);
       setExamConfig(freshExamCfg);
       setRubricConfig(freshRubrics);
+      setEseMappings(freshMappings);
       try {
         localStorage.setItem(EVALUATIONS_STORAGE_KEY, JSON.stringify(freshEvals));
         localStorage.setItem(LOGIN_AUDIT_STORAGE_KEY, JSON.stringify(freshAudit));
@@ -807,6 +834,15 @@ export default function App() {
 
   const handleLogout = () => {
     try {
+      const kb = (navigator as any).keyboard;
+      if (kb && typeof kb.unlock === 'function') {
+        kb.unlock();
+      }
+    } catch (e) {}
+    if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+    try {
       const key =
         currentTab === 'coordinator'
           ? COORDINATOR_STORAGE_KEY
@@ -891,6 +927,7 @@ export default function App() {
             studentsList={students}
             googleSheetsUrl={settings.googleSheetsUrl}
             portalRole={currentTab}
+            isEseMode={examConfig.eseEnabled}
           />
         ) : (
           <>
@@ -914,6 +951,8 @@ export default function App() {
                 onSaveEvaluation={handleSaveEvaluation}
                 onAutoEvaluateAll={handleAutoEvaluateAll}
                 onRefreshExercises={handleRefreshFromSheets}
+                eseMappings={eseMappings}
+                onSaveEseMapping={handleSaveEseMapping}
               />
             )}
 
@@ -926,9 +965,11 @@ export default function App() {
                 violations={violations}
                 evaluations={evaluations}
                 examConfig={examConfig}
+                eseMappings={eseMappings}
                 onSubmitCode={handleSubmitCode}
                 onSubmitLabRecord={handleSubmitLabRecord}
                 onRefreshExercises={handleRefreshStudentWorkspace}
+                onExitExam={handleLogout}
                 settings={settings}
               />
             )}
@@ -980,6 +1021,7 @@ export default function App() {
           studentsList={students}
           googleSheetsUrl={settings.googleSheetsUrl}
           portalRole={currentTab}
+          isEseMode={examConfig.eseEnabled}
         />
       )}
 

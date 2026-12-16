@@ -28,6 +28,7 @@ import {
   GraduationCap,
 } from 'lucide-react';
 import { ExportResultsModal } from './ExportResultsModal';
+import { EseMappingManager } from './EseMappingManager';
 
 interface FacultyDashboardProps {
   currentUser: User;
@@ -48,6 +49,8 @@ interface FacultyDashboardProps {
   onSaveEvaluation: (evaluation: StudentLabRecordSubmission) => void;
   onAutoEvaluateAll: (assessmentType: AssessmentType) => void;
   onRefreshExercises?: () => Promise<void> | void;
+  eseMappings: Record<string, string[]>;
+  onSaveEseMapping: (regNo: string, exerciseIds: string[]) => void;
 }
 
 export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
@@ -69,8 +72,12 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
   onSaveEvaluation,
   onAutoEvaluateAll,
   onRefreshExercises,
+  eseMappings,
+  onSaveEseMapping,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'evaluations' | 'exercises' | 'submissions' | 'violations' | 'roster'>('evaluations');
+  const [activeSubTab, setActiveSubTab] = useState<
+    'evaluations' | 'exercises' | 'submissions' | 'violations' | 'roster' | 'ese-mappings'
+  >('evaluations');
   const [showExportModal, setShowExportModal] = useState(false);
   const [eseTitleDraft, setEseTitleDraft] = useState(examConfig.eseTitle || 'End Semester Practical Examination');
   const [togglingEse, setTogglingEse] = useState(false);
@@ -81,12 +88,16 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
 
   const handleToggleEseMode = async () => {
     setTogglingEse(true);
+    const nextEnabled = !examConfig.eseEnabled;
     try {
       await onSaveExamConfig({
-        eseEnabled: !examConfig.eseEnabled,
+        eseEnabled: nextEnabled,
         eseTitle: eseTitleDraft.trim() || 'End Semester Practical Examination',
         updatedBy: currentUser.name || currentUser.email,
       });
+      if (nextEnabled) {
+        setActiveSubTab('ese-mappings');
+      }
     } finally {
       setTogglingEse(false);
     }
@@ -110,6 +121,9 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
   const highRiskViolations = violations.filter((v) => v.severity === 'high').length;
   const labExercisesCount = exercises.filter((e) => (e.assessmentType || 'LAB') !== 'ESE').length;
   const eseExercisesCount = exercises.filter((e) => e.assessmentType === 'ESE').length;
+  const mappedStudentsCount = Object.values(eseMappings || {}).filter(
+    (ids) => Array.isArray(ids) && ids.length > 0
+  ).length;
 
   return (
     <div className="space-y-6">
@@ -220,6 +234,15 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold transition disabled:opacity-60"
               >
                 Save Title
+              </button>
+            )}
+            {examConfig.eseEnabled && (
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('ese-mappings')}
+                className="px-3.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300 text-xs font-bold transition"
+              >
+                Map Students &amp; Exercises ({mappedStudentsCount}/{students.length})
               </button>
             )}
             <button
@@ -390,6 +413,17 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
           <Users className="w-4 h-4" />
           Student Roster ({students.length})
         </button>
+        <button
+          onClick={() => setActiveSubTab('ese-mappings')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition ${
+            activeSubTab === 'ese-mappings'
+              ? 'bg-rose-600 text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+        >
+          <GraduationCap className="w-4 h-4" />
+          ESE Mappings ({mappedStudentsCount}/{students.length})
+        </button>
       </div>
 
       {/* Tab Panels */}
@@ -438,6 +472,14 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
         )}
         {activeSubTab === 'roster' && (
           <StudentRoster students={students} onAddStudent={onAddStudent} />
+        )}
+        {activeSubTab === 'ese-mappings' && (
+          <EseMappingManager
+            students={students}
+            exercises={exercises}
+            eseMappings={eseMappings}
+            onSaveEseMapping={onSaveEseMapping}
+          />
         )}
       </div>
 
